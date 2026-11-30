@@ -66,6 +66,13 @@ import (
 // The user's intent is preserved for the wire body by restoreServerArbitrated
 // in Create/Update (a bare Unknown would serialise as `false` and corrupt the
 // write). diffPlanAgainstGet additionally excludes those two fields (§9.1).
+//
+// The three values it needs are read one at a time rather than by decoding the
+// whole plan and state. The model holds location_information,
+// purchasing_information, names and skip_setup_items as struct pointers, which
+// cannot carry an unknown value, so a whole-plan decode failed the plan
+// whenever one of those blocks was wholly unknown (STYLE_GUIDE §Config-time
+// validators MUST defer on unknown values).
 func (r *MobileDevicePrestageEnrollmentResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
@@ -73,15 +80,15 @@ func (r *MobileDevicePrestageEnrollmentResource) ModifyPlan(ctx context.Context,
 	r.reportNameCollision(ctx, req, resp)
 	prestageskip.ReconcilePlan(ctx, req, resp, skipAliases())
 	prestagealias.ReconcilePlan(ctx, req, resp, renamePairs())
-	var plan MobileDevicePrestageEnrollmentResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var plan, state MobileDevicePrestageEnrollmentResourceModel
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("use_storage_quota_size"), &plan.UseStorageQuotaSize)...)
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("temporary_session_only"), &plan.TemporarySessionOnly)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	// Prior state (null on create).
-	var state MobileDevicePrestageEnrollmentResourceModel
 	if !req.State.Raw.IsNull() {
-		resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+		resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("storage_quota_size_megabytes"), &state.StorageQuotaSizeMegabytes)...)
 		if resp.Diagnostics.HasError() {
 			return
 		}

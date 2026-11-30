@@ -6,8 +6,12 @@ package cloud_identity_provider
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
 
 // ModifyPlan performs a best-effort, plan-time verification of the Google
@@ -22,6 +26,11 @@ import (
 //   - NON-FATAL: any verify failure is a warning, not an error, so a
 //     network-isolated `terraform plan` (e.g. CI) is never broken. Real
 //     keystore problems still hard-fail server-side at apply.
+//   - Reads provider_name and the keystore block alone, never the whole
+//     configuration. The model holds `google`, `entra_id` and their blocks as
+//     struct pointers, so a whole-configuration decode failed the plan
+//     whenever one was wholly unknown. A keystore inside an unknown block reads
+//     as absent and the check is skipped (helpers.KnownObjectAt).
 func (r *CloudIdentityProviderResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return // destroy
@@ -32,19 +41,20 @@ func (r *CloudIdentityProviderResource) ModifyPlan(ctx context.Context, req reso
 
 	r.reportNameCollision(ctx, req, resp)
 
-	var cfg CloudIdentityProviderResourceModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	var providerName types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("provider_name"), &providerName)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if cfg.ProviderName.IsNull() || cfg.ProviderName.IsUnknown() || cfg.ProviderName.ValueString() != providerGoogle {
+	if providerName.IsNull() || providerName.IsUnknown() || providerName.ValueString() != providerGoogle {
 		return
 	}
-	if cfg.Google == nil || cfg.Google.Server == nil || cfg.Google.Server.Keystore == nil {
+	ks, diags := helpers.KnownObjectAt[cloudLdapKeystoreModel](ctx, req.Config, path.Root("google").AtName("server").AtName("keystore"))
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() || ks == nil {
 		return
 	}
-	ks := cfg.Google.Server.Keystore
 	if ks.File.IsNull() || ks.File.IsUnknown() || ks.Password.IsNull() || ks.Password.IsUnknown() {
 		return
 	}

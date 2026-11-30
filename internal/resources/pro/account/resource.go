@@ -38,6 +38,7 @@ import (
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/accountprivileges"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
@@ -205,27 +206,33 @@ func (r *AccountResource) ImportState(ctx context.Context, req resource.ImportSt
 // catalog (discovered from an Administrator account/group). Skipped on destroy,
 // when privileges are absent, or when the privilege set is not Custom (Jamf Pro
 // only honours the grid for Custom + Full Access accounts).
+//
+// It reads only privilege_set and the privileges block, never the whole plan:
+// a wholly unknown privileges block defers the check rather than failing the
+// plan (helpers.KnownObjectAt).
 func (r *AccountResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.reportNameCollision(ctx, req, resp)
 	if req.Plan.Raw.IsNull() || r.classicClient == nil {
 		return
 	}
-	var plan AccountResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Privileges == nil || plan.Privileges.IsEmpty() {
+	privPath := path.Root("privileges")
+	var privilegeSet types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("privilege_set"), &privilegeSet)...)
+	privileges, diags := helpers.KnownObjectAt[accountprivileges.Model](ctx, req.Plan, privPath)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() || privileges == nil || privileges.IsEmpty() {
 		return
 	}
-	if plan.PrivilegeSet.ValueString() != "Custom" {
+	if privilegeSet.ValueString() != "Custom" {
 		return
 	}
 
-	privPath := path.Root("privileges")
 	catalog, err := accountprivileges.Discover(ctx, r.classicClient)
 	if err != nil {
 		resp.Diagnostics.Append(accountprivileges.DiscoveryFailureWarning(privPath, err)...)
 		return
 	}
-	resp.Diagnostics.Append(accountprivileges.Validate(ctx, catalog, plan.Privileges, privPath)...)
+	resp.Diagnostics.Append(accountprivileges.Validate(ctx, catalog, privileges, privPath)...)
 }
 
 // custPrivApplicable reports whether account-level privileges apply to this

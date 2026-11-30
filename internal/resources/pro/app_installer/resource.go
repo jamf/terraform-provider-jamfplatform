@@ -23,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
@@ -344,6 +345,10 @@ func (r *AppInstallerResource) ImportState(ctx context.Context, req resource.Imp
 // ModifyPlan validates app_title_name against the live App Catalog at plan time,
 // surfacing an unknown title as a clear error instead of the apply-time
 // resolution failure. No-op on destroy (null plan).
+//
+// It reads app_title_name alone rather than decoding the whole plan, whose
+// model holds notification_settings and self_service_settings as struct
+// pointers: a wholly unknown block failed that decode, and with it the plan.
 func (r *AppInstallerResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
@@ -351,11 +356,12 @@ func (r *AppInstallerResource) ModifyPlan(ctx context.Context, req resource.Modi
 
 	r.reportNameCollision(ctx, req, resp)
 
-	var plan AppInstallerResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	titlePath := path.Root("app_title_name")
+	var title types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, titlePath, &title)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(validateAppTitleName(ctx, catalogOrNil(r.titles), plan.AppTitleName, path.Root("app_title_name"))...)
+	resp.Diagnostics.Append(validateAppTitleName(ctx, catalogOrNil(r.titles), title, titlePath)...)
 }
