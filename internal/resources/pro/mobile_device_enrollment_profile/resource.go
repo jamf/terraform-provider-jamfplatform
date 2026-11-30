@@ -179,6 +179,7 @@ func (r *EnrollmentProfileResource) Schema(ctx context.Context, req resource.Sch
 			"timeouts": timeouts.Attributes(ctx, timeouts.Opts{Create: true, Read: true, Update: true, Delete: true}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 func optString(desc string) schema.StringAttribute {

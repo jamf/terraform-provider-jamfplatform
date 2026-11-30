@@ -164,6 +164,7 @@ func (r *VolumePurchasingNotificationResource) Schema(ctx context.Context, req r
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource.

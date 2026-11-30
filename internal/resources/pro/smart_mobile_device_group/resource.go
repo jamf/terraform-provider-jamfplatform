@@ -215,6 +215,7 @@ func (r *SmartMobileDeviceGroupResource) Schema(ctx context.Context, req resourc
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the two Jamf Pro clients into the resource and applies the

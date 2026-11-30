@@ -180,6 +180,7 @@ func (r *JamfTeacherSettingsResource) Schema(ctx context.Context, req resource.S
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource.

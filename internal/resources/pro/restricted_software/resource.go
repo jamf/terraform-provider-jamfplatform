@@ -230,6 +230,7 @@ func (r *RestrictedSoftwareResource) Schema(ctx context.Context, req resource.Sc
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf ProClassic client into the resource via the shared

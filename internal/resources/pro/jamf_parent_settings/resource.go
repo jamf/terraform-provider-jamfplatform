@@ -232,6 +232,7 @@ func (r *JamfParentSettingsResource) Schema(ctx context.Context, req resource.Sc
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource.
