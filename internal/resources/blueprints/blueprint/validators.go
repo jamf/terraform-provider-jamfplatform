@@ -110,9 +110,11 @@ const redactedValueSummary = "Legacy payload setting holds a redacted value"
 // #605). restoreRedactedValues has no authored value to put back on either path, so state keeps what
 // the platform returned, and configuration generated from that state carries it as if it were the
 // credential. Applied unchanged, that configuration plans no change at first, because it matches
-// state. The next write of the blueprint for any other reason then sends the placeholder back, and
-// the platform stores it as the credential. Nothing on the read side can tell the operator, because
-// restoreRedactedValues substitutes an authored placeholder for the wire one and the plan settles.
+// state. The next write of the blueprint for any other reason then sends the placeholder back.
+// Whether the platform stores it literally or keeps the existing credential cannot be read back
+// (every read is redacted), so the provider assumes the worse case. Nothing on the read side can
+// tell the operator, because restoreRedactedValues substitutes an authored placeholder for the wire
+// one and the plan settles.
 //
 // It is an error rather than a warning for the same reason as appendPayloadProblems: the outcome it
 // prevents is a green apply that breaks the payload on the device. It runs over legacy payload
@@ -125,10 +127,10 @@ func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, se
 			settingsPath,
 			redactedValueSummary,
 			fmt.Sprintf(
-				"%s in this %s payload holds the asterisks the platform returns in place of a credential. "+
+				"%s in this %s payload holds the asterisks Jamf shows in place of a credential. "+
 					"An imported blueprint and a generated configuration carry them because the real value cannot "+
-					"be read back. Replace them with the real value. If this configuration is applied unchanged, "+
-					"the asterisks are stored as the credential the next time the blueprint is written.",
+					"be read back. Replace them with the real value. Left unchanged, the asterisks could be saved "+
+					"as the credential the next time the blueprint is written.",
 				settingPath, payloadType,
 			),
 		)
