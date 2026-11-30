@@ -29,6 +29,11 @@ import (
 // returns members: adopting an empty one would store [] where a create that
 // never declared the attribute stores null, which breaks ImportStateVerify.
 // See importHydration for the signal.
+//
+// notify_on_membership_change takes the wire value directly rather than
+// through ReconcileOptionalBoolPointer, which returns null when the prior value
+// is null (the import path) and so would drift under ImportStateVerify even
+// though Jamf Pro returned the value.
 func assignUserGroupResourceModel(
 	ctx context.Context,
 	state *UserGroupResourceModel,
@@ -48,11 +53,6 @@ func assignUserGroupResourceModel(
 		state.Name = helpers.StringPointerValueOrNullTrimmed(ug.Name, state.Name)
 	}
 	state.GroupType = groupTypeFromIsSmart(ug.IsSmart)
-	// notify_on_membership_change is Optional+Computed with a static default.
-	// Server is authoritative: take the API value directly.
-	// ReconcileOptionalBoolPointer would return null when current is null
-	// (import path), causing ImportStateVerify drift even though the API
-	// returned the value.
 	state.NotifyOnMembershipChange = helpers.BoolPointerValueOrNull(ug.IsNotifyOnChange)
 
 	siteID, siteName := scope.FlattenSiteObject(ug.Site)

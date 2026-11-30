@@ -9,6 +9,7 @@ package cloud_identity_provider
 
 import (
 	"context"
+	"strconv"
 	"strings"
 	"time"
 
@@ -19,8 +20,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -28,6 +27,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -125,15 +125,15 @@ func (r *CloudIdentityProviderResource) Schema(ctx context.Context, req resource
 						MarkdownDescription: "Google LDAP server connection configuration.",
 						Required:            true,
 						Attributes: map[string]schema.Attribute{
-							"server_url":         defaultedString("**\"Server\"** in the Jamf Pro admin UI. Google Secure LDAP hostname. Defaults to `ldap.google.com`.", "ldap.google.com"),
+							"server_url":         defaultedString("**\"Server\"** in the Jamf Pro admin UI. Google Secure LDAP hostname.", "ldap.google.com"),
 							"domain_name":        requiredString("**\"Domain\"** in the Jamf Pro admin UI. The directory domain (e.g. `example.com`)."),
-							"port":               defaultedInt64("**\"Port\"** in the Jamf Pro admin UI. LDAPS port. Defaults to `636`.", 636),
+							"port":               defaultedInt64("**\"Port\"** in the Jamf Pro admin UI. LDAPS port.", 636),
 							"connection_type":    defaultedStringOneOf("**\"Connection type\"** in the Jamf Pro admin UI. Defaults to `LDAPS`.", pro.CloudLdapServerRequestConnectionTypeLdaps, []string{pro.CloudLdapServerRequestConnectionTypeLdaps}),
-							"connection_timeout": defaultedInt64("**\"Connection timeout\"** in the Jamf Pro admin UI, in seconds. Defaults to `15`.", 15),
-							"search_timeout":     defaultedInt64("**\"Search timeout\"** in the Jamf Pro admin UI, in seconds. Defaults to `60`.", 60),
-							"use_wildcards":      defaultedBool("**\"Use wildcards\"** in the Jamf Pro admin UI. Defaults to `true`.", true),
-							"enabled":            defaultedBool("Whether the Google LDAP connection is enabled. Defaults to `true`.", true),
-							"membership_calculation_optimization_enabled": defaultedBool("Whether membership-calculation optimization is enabled. Defaults to `false`.", false),
+							"connection_timeout": defaultedInt64("**\"Connection timeout\"** in the Jamf Pro admin UI, in seconds.", 15),
+							"search_timeout":     defaultedInt64("**\"Search timeout\"** in the Jamf Pro admin UI, in seconds.", 60),
+							"use_wildcards":      defaultedBool("**\"Use wildcards\"** in the Jamf Pro admin UI.", true),
+							"enabled":            defaultedBool("Whether the Google LDAP connection is enabled.", true),
+							"membership_calculation_optimization_enabled": defaultedBool("Whether membership-calculation optimization is enabled.", false),
 							"keystore": schema.SingleNestedAttribute{
 								MarkdownDescription: "Google LDAP client certificate (keystore). Required: Google Secure LDAP authenticates with a client certificate. Supply `file` (base64 of the `.p12`) and `password`; both are `WriteOnly`. Bump `version` to re-upload (rotate) the certificate on a later apply.",
 								Required:            true,
@@ -233,12 +233,12 @@ func (r *CloudIdentityProviderResource) Schema(ctx context.Context, req resource
 							stringplanmodifier.RequiresReplace(),
 						},
 					},
-					"search_timeout": defaultedInt64("Search timeout in seconds. Defaults to `30`.", 30),
-					"enabled":        defaultedBool("Whether the Entra ID connection is enabled. Defaults to `true`.", true),
-					"membership_calculation_optimization_enabled": defaultedBool("Whether membership-calculation optimization is enabled. Defaults to `false`.", false),
-					"transitive_membership_enabled":               defaultedBool("Whether transitive group membership is enabled. Defaults to `false`.", false),
-					"transitive_membership_user_field":            defaultedString("User field used for transitive membership lookups. Defaults to `userPrincipalName`.", "userPrincipalName"),
-					"transitive_directory_membership_enabled":     defaultedBool("Whether transitive directory membership is enabled. Defaults to `false`.", false),
+					"search_timeout": defaultedInt64("Search timeout in seconds.", 30),
+					"enabled":        defaultedBool("Whether the Entra ID connection is enabled.", true),
+					"membership_calculation_optimization_enabled": defaultedBool("Whether membership-calculation optimization is enabled.", false),
+					"transitive_membership_enabled":               defaultedBool("Whether transitive group membership is enabled.", false),
+					"transitive_membership_user_field":            defaultedString("User field used for transitive membership lookups.", "userPrincipalName"),
+					"transitive_directory_membership_enabled":     defaultedBool("Whether transitive directory membership is enabled.", false),
 					"type":               computedString("Entra connection type (e.g. `PUBLIC`). Read-only."),
 					"migrated":           computedBool("Whether the connection has been migrated. Read-only."),
 					"deprecated_consent": computedBool("Whether the connection uses a deprecated consent flow. Read-only."),
@@ -372,18 +372,30 @@ func computedInt64(desc string) schema.Int64Attribute {
 	}
 }
 
-// defaulted* constructors return Optional+Computed attributes with a static
-// default. Used for the Google server connection scalars: a static default
-// keeps the value known at plan time (so Create sends a concrete value rather
-// than an unknown), while the user can still override. No plan modifier is
-// needed — a static default means the value is never unknown.
+// defaulted* constructors return Optional+Computed attributes for the Google
+// server and Entra ID connection scalars, which every write sends whole. A new
+// Cloud Identity Provider that omits one sends def, so the create body is
+// concrete, and an existing one keeps its stored value
+// (planmodifiers.CreateOnlyDefault*), so an import whose configuration leaves
+// a setting out does not overwrite it. A schema Default would plan def on
+// every update too (issue #610). The enclosing google or entra_id block is
+// present whenever the resource exists: providerBlockConfigValidator requires
+// the one provider_name names, and provider_name forces replacement, so an
+// existing block is never new on update. defaultedDescription appends the
+// sentence that says so.
+//
+// defaultedStringOneOf keeps a schema Default. It serves connection_type,
+// whose only accepted value is LDAPS, so there is no other stored value for a
+// Default to overwrite.
 
 func defaultedString(desc, def string) schema.StringAttribute {
 	return schema.StringAttribute{
-		MarkdownDescription: desc,
+		MarkdownDescription: defaultedDescription(desc, def),
 		Optional:            true,
 		Computed:            true,
-		Default:             stringdefault.StaticString(def),
+		PlanModifiers: []planmodifier.String{
+			planmodifiers.CreateOnlyDefaultString(def),
+		},
 	}
 }
 
@@ -401,10 +413,12 @@ func defaultedStringOneOf(desc, def string, values []string) schema.StringAttrib
 
 func defaultedInt64(desc string, def int64) schema.Int64Attribute {
 	return schema.Int64Attribute{
-		MarkdownDescription: desc,
+		MarkdownDescription: defaultedDescription(desc, strconv.FormatInt(def, 10)),
 		Optional:            true,
 		Computed:            true,
-		Default:             int64default.StaticInt64(def),
+		PlanModifiers: []planmodifier.Int64{
+			planmodifiers.CreateOnlyDefaultInt64(def),
+		},
 		Validators: []validator.Int64{
 			int64validator.AtLeast(1),
 		},
@@ -413,9 +427,16 @@ func defaultedInt64(desc string, def int64) schema.Int64Attribute {
 
 func defaultedBool(desc string, def bool) schema.BoolAttribute {
 	return schema.BoolAttribute{
-		MarkdownDescription: desc,
+		MarkdownDescription: defaultedDescription(desc, strconv.FormatBool(def)),
 		Optional:            true,
 		Computed:            true,
-		Default:             booldefault.StaticBool(def),
+		PlanModifiers: []planmodifier.Bool{
+			planmodifiers.CreateOnlyDefaultBool(def),
+		},
 	}
+}
+
+// defaultedDescription appends what an omitted defaulted* attribute does.
+func defaultedDescription(desc, def string) string {
+	return desc + " A new Cloud Identity Provider gets `" + def + "` when this is omitted. Omit to leave the current value untouched."
 }

@@ -19,7 +19,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -28,6 +27,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -58,8 +58,9 @@ const (
 	defaultUpdateTimeout = 60 * time.Second
 
 	// defaultConnectionTimeout is the Jamf Pro UI default for the SMTP
-	// connection timeout (seconds). A static default keeps the value known at
-	// plan time so Create sends a concrete value.
+	// connection timeout (seconds). planmodifiers.CreateOnlyDefaultInt64 plans
+	// it for an omitted value on create and when connection_settings is new, so
+	// those writes send a concrete value; an existing block keeps its stored one.
 	defaultConnectionTimeout int64 = 30
 )
 
@@ -165,10 +166,12 @@ func (r *SmtpServerResource) Schema(ctx context.Context, req resource.SchemaRequ
 						},
 					},
 					"connection_timeout": schema.Int64Attribute{
-						MarkdownDescription: "**\"Connection timeout\"** in the Jamf Pro admin UI. Seconds to wait before a connection attempt fails. Defaults to `30`.",
+						MarkdownDescription: "**\"Connection timeout\"** in the Jamf Pro admin UI. Seconds to wait before a connection attempt fails. Omit to leave the current value untouched, except that `30` is set when this block is added or the settings are adopted without an import.",
 						Optional:            true,
 						Computed:            true,
-						Default:             int64default.StaticInt64(defaultConnectionTimeout),
+						PlanModifiers: []planmodifier.Int64{
+							planmodifiers.CreateOnlyDefaultInt64(defaultConnectionTimeout),
+						},
 						Validators: []validator.Int64{
 							int64validator.AtLeast(1),
 						},

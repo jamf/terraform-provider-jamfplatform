@@ -126,7 +126,7 @@ Required:
 
 Optional:
 
-- `connection_timeout` (Number) **"Connection timeout"** in the Jamf Pro admin UI. Seconds to wait before a connection attempt fails. Defaults to `30`.
+- `connection_timeout` (Number) **"Connection timeout"** in the Jamf Pro admin UI. Seconds to wait before a connection attempt fails. Omit to leave the current value untouched, except that `30` is set when this block is added or the settings are adopted without an import.
 
 
 <a id="nestedatt--google_mail_credentials"></a>

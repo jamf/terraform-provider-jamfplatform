@@ -39,6 +39,9 @@ var unknownOnlyModifiers = []any{
 	planmodifiers.UseStateForUnknownInExistingBlockInt64(),
 	planmodifiers.UseKeyedStateForUnknownString("id"),
 	planmodifiers.UseKeyedStateForUnknownBool("id"),
+	planmodifiers.CreateOnlyDefaultString(""),
+	planmodifiers.CreateOnlyDefaultBool(false),
+	planmodifiers.CreateOnlyDefaultInt64(0),
 }
 
 // AssertNoPlanCollapse checks the condition under which an Optional+Computed

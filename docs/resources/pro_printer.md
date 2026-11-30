@@ -69,17 +69,17 @@ resource "jamfplatform_pro_printer" "lab_color" {
 - `cups_name` (String) CUPS queue name.
 - `info` (String) Free-text information shown to administrators when the printer is mapped or unmapped.
 - `location` (String) Physical location of the printer (free text).
-- `make_default` (Boolean) Whether to set this printer as the default printer on target Macs when mapped. Defaults to `false`.
+- `make_default` (Boolean) Whether to set this printer as the default printer on target Macs when mapped. A new printer gets `false` when this is omitted. Omit to leave the current value untouched.
 - `model` (String) Printer model (free text).
 - `notes` (String) Free-text notes about the printer (e.g. who created it, when, why).
 - `os_requirements` (String) Operating-system version requirement for this printer (admin-UI Limitations tab). Free-text, typically a comma-separated list of macOS versions (e.g. `"13.5.2, 16.6"`).
 - `ppd` (String) Short name of the PPD file (e.g. `HP DeskJet 2600 series.ppd`). Only valid when `use_generic = false`. Plan-time error if set with `use_generic = true`.
 - `ppd_contents` (String) Inline contents of the PPD file. Only valid when `use_generic = false`. Jamf Pro strips trailing whitespace from this field on every round-trip; the provider's custom type treats two values as semantically equal when they differ only by trailing whitespace, so `ppd_contents = file("some.ppd")` does not produce drift on subsequent plans. PPD bodies are driver descriptors rather than secrets, so `terraform plan` shows the full text. Wrap the value in `sensitive(...)` in config if you would like Terraform to redact it. Omit to leave any existing value untouched (it is not cleared on update); set to `""` to clear it.
 - `ppd_path` (String) Path to the PPD file on target Macs, e.g. `/Library/Printers/PPDs/Contents/Resources/HP DeskJet 2600 series.ppd`. Required when `use_generic = false`, because Jamf Pro otherwise falls back to the generic PPD. Leave it unset when `use_generic = true`; Jamf Pro fills in the Generic.ppd path. Omit to keep the stored value; set to `""` to clear it.
-- `shared` (Boolean) Whether the printer is shared.
+- `shared` (Boolean) Whether the printer is shared. A new printer gets `false` when this is omitted. Omit to leave the current value untouched.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 - `uri` (String) Device URI of the printer (e.g. `ipp://10.1.20.120/`, `lpd://printer.local/queue1`).
-- `use_generic` (Boolean) Whether to use the bundled macOS Generic.ppd. When `true` (the default), set none of `ppd`, `ppd_path` or `ppd_contents`: Jamf Pro ignores them, and the plan fails if you do. When `false`, `ppd_path` is required; `ppd` and `ppd_contents` alone make Jamf Pro fall back to the generic PPD.
+- `use_generic` (Boolean) Whether to use the bundled macOS Generic.ppd. A new printer gets `true` when this is omitted. Omit to leave the current value untouched. When this is `true` or omitted, set none of `ppd`, `ppd_path` or `ppd_contents`: Jamf Pro ignores them, and the plan fails if you do. When `false`, `ppd_path` is required; `ppd` and `ppd_contents` alone make Jamf Pro fall back to the generic PPD.
 
 ### Read-Only
 

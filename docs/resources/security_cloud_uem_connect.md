@@ -185,21 +185,23 @@ resource "jamfplatform_device_group" "field_staff" {
 
 ### Optional
 
-- `concurrent_device_sync_enabled` (Boolean) **"Sync multiple devices simultaneously for faster inventory updates"** in the Jamf Security Cloud admin UI.
-- `device_risk_uem_signaling_enabled` (Boolean) **"Enable device risk UEM signaling"** in the Jamf Security Cloud admin UI: whether a device's risk level is sent back to Jamf Pro.
-- `disable_sync_on_auth_error` (Boolean) **"Disable syncs when the credentials are expired or the user account is locked"** in the Jamf Security Cloud admin UI. Leaving this on stops repeated failing syncs after the credentials stop working.
-- `enabled` (Boolean) Whether the integration syncs. Disabling it stops scheduled and manual syncs without removing the integration or the devices already synced.
+- `concurrent_device_sync_enabled` (Boolean) **"Sync multiple devices simultaneously for faster inventory updates"** in the Jamf Security Cloud admin UI. A new integration gets `true` when this is omitted. Omit to leave the current value untouched.
+- `device_risk_uem_signaling_enabled` (Boolean) **"Enable device risk UEM signaling"** in the Jamf Security Cloud admin UI: whether a device's risk level is sent back to Jamf Pro. A new integration gets `false` when this is omitted. Omit to leave the current value untouched.
+- `disable_sync_on_auth_error` (Boolean) **"Disable syncs when the credentials are expired or the user account is locked"** in the Jamf Security Cloud admin UI. Leaving this on stops repeated failing syncs after the credentials stop working. A new integration gets `true` when this is omitted. Omit to leave the current value untouched.
+- `enabled` (Boolean) Whether the integration syncs. Disabling it stops scheduled and manual syncs without removing the integration or the devices already synced. A new integration gets `true` when this is omitted. Omit to leave the current value untouched.
 - `group_membership_mapping` (Attributes) **"Group membership mapping"** in the Jamf Security Cloud admin UI. Links Jamf Pro groups to Jamf Security Cloud device groups so membership syncs between the two. Devices matching no mapping join the default group. (see [below for nested schema](#nestedatt--group_membership_mapping))
 - `oauth` (Attributes) **"OAuth authentication"** in the Jamf Security Cloud admin UI: authenticate with credentials from an API integration you created on the Jamf Pro instance. Mutually exclusive with `platform_tenant`, and requires `uem_server_url`. (see [below for nested schema](#nestedatt--oauth))
 - `platform_tenant` (Attributes) Authenticate by naming the Jamf Pro tenant, letting Jamf Security Cloud provision and manage its own credentials there. Mutually exclusive with `oauth`. (see [below for nested schema](#nestedatt--platform_tenant))
-- `scheduled_sync_enabled` (Boolean) Whether Jamf Security Cloud syncs on the schedule set by `sync_refresh_interval_minutes`. With this off, only a manually triggered sync runs.
-- `sync_refresh_interval_minutes` (Number) **"Sync refresh interval"** in the Jamf Security Cloud admin UI, in minutes. Jamf Security Cloud accepts only the intervals its admin UI offers and rejects anything else, so the accepted values are 60, 120, 240, 480, 720 and 1440. Defaults to 1440 (24 hours).
+- `scheduled_sync_enabled` (Boolean) Whether Jamf Security Cloud syncs on the schedule set by `sync_refresh_interval_minutes`. With this off, only a manually triggered sync runs. A new integration gets `true` when this is omitted. Omit to leave the current value untouched.
+- `sync_refresh_interval_minutes` (Number) **"Sync refresh interval"** in the Jamf Security Cloud admin UI, in minutes. Jamf Security Cloud accepts only the intervals its admin UI offers and rejects anything else, so the accepted values are 60, 120, 240, 480, 720 and 1440. A new integration gets `1440` (24 hours) when this is omitted. Omit to leave the current value untouched.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 - `uem_auto_delete_behavior` (String) **"Configure UEM auto-delete behavior"** in the Jamf Security Cloud admin UI: what happens in Jamf Security Cloud to devices that leave Jamf Pro.
 
 - `keep_deleted_or_retired`: keep deleted or retired devices in Jamf Security Cloud.
 - `remove_deleted_or_retired`: remove deleted or retired devices from Jamf Security Cloud.
 - `remove_deleted_or_unmanaged`: also remove devices Jamf Pro reports as no longer managed.
+
+A new integration gets `remove_deleted_or_retired` when this is omitted. Omit to leave the current value untouched.
 - `uem_server_url` (String) **"UEM server URL"** in the Jamf Security Cloud admin UI: the full address of the Jamf Pro instance, including `https://`. Required with `oauth`. Must not be set with `platform_tenant`, which resolves the address from the tenant itself.
 - `user_data_field_mapping` (Attributes) **"User data field mapping"** in the Jamf Security Cloud admin UI: which Jamf Pro attribute each Jamf Security Cloud device field is populated from. Omit the whole block for the defaults, which is what the admin UI's "Use default data field mapping" checkbox selects. (see [below for nested schema](#nestedatt--user_data_field_mapping))
 
