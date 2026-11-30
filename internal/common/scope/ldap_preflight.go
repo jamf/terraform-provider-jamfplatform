@@ -9,6 +9,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/ldapgroups"
@@ -73,5 +74,35 @@ func ValidateDirectoryServiceUserGroupNames(ctx context.Context, searcher ldapgr
 		}
 	}
 
+	return diags
+}
+
+// ValidatePlannedDirectoryServiceUserGroupNames runs
+// ValidateDirectoryServiceUserGroupNames over the
+// `directory_service_user_group_names` sets of the limitations and then the
+// exclusions block of the scope at scopePath in plan, the order every
+// scope-bearing ModifyPlan reports them in.
+//
+// Each set is read with GetAttribute as a typed set, never by decoding the
+// whole plan into the resource model. A model holds its blocks as struct
+// pointers, which cannot carry an unknown value, so a whole-plan decode fails
+// the plan with an error blaming the provider whenever any block is wholly
+// unknown, such as `scope` set from another resource's attribute before that
+// resource exists. The framework reads a set beneath an unknown block as null,
+// so the preflight defers to the plan Terraform makes during apply, when the
+// value is known (STYLE_GUIDE §Config-time validators MUST defer on unknown
+// values).
+func ValidatePlannedDirectoryServiceUserGroupNames(ctx context.Context, searcher ldapgroups.Searcher, plan tfsdk.Plan, scopePath path.Path) diag.Diagnostics {
+	var diags diag.Diagnostics
+	for _, block := range []string{"limitations", "exclusions"} {
+		groupsPath := scopePath.AtName(block).AtName("directory_service_user_group_names")
+		var groups types.Set
+		readDiags := plan.GetAttribute(ctx, groupsPath, &groups)
+		diags.Append(readDiags...)
+		if readDiags.HasError() {
+			continue
+		}
+		diags.Append(ValidateDirectoryServiceUserGroupNames(ctx, searcher, groups, groupsPath)...)
+	}
 	return diags
 }
