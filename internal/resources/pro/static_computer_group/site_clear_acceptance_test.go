@@ -59,7 +59,9 @@ func TestAccResource_ProStaticComputerGroup_SiteClear(t *testing.T) {
 // the plan is empty and Jamf Pro still holds the site. An import with a
 // configuration that leaves site_id out plans no change, where the removed
 // schema default planned a move to no site. The site is minted by the
-// configuration, because the estate holds none.
+// configuration, because the estate holds none. The minimal configuration keeps
+// depends_on so the group is destroyed before the site, which Jamf Pro refuses
+// to delete while the group still belongs to it.
 func TestAccResource_ProStaticComputerGroup_SiteKeptWhenOmitted(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -74,7 +76,8 @@ resource "jamfplatform_pro_site" "test" {
 }
 
 resource "jamfplatform_pro_static_computer_group" "test" {
-  name = %[1]q
+  name       = %[1]q
+  depends_on = [jamfplatform_pro_site.test]
 }
 `, name)
 	liveSiteIsFixture := func(s *terraform.State) error {
