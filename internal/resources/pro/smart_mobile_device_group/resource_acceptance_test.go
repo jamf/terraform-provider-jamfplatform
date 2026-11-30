@@ -137,6 +137,117 @@ func configNoCriteria(name string) string {
 	`, name)
 }
 
+// configNameOnly is the minimal configuration an operator writes to import a
+// group, and with a description added, an update that says nothing about
+// criteria.
+func configNameOnly(name, description string) string {
+	return fmt.Sprintf(`
+		resource "jamfplatform_pro_smart_mobile_device_group" "test" {
+			name        = %q
+			description = %q
+		}
+	`, name, description)
+}
+
+// checkLiveCriteriaCount asserts how many criteria Jamf Pro holds for the
+// group, which state cannot show on its own: a retained list and a list the
+// write sent back look the same there.
+func checkLiveCriteriaCount(t *testing.T, want int) resource.TestCheckFunc {
+	client := pro.New(testhelpers.NewAcceptanceClient(t))
+	return testhelpers.CheckLiveObject(resourceAddress,
+		func(ctx context.Context, id string) (*pro.SmartGroupDetailV2, error) {
+			return client.GetSmartMobileDeviceGroupV2(ctx, id)
+		},
+		func(got *pro.SmartGroupDetailV2) error {
+			return testhelpers.RequireEqual("criteria count", want, len(got.Criteria))
+		})
+}
+
+// TestAccResource_ProSmartMobileDeviceGroup_CriteriaSplitOwnership is the
+// acceptance half of issue #602 for mobile device groups. Omitting criteria must
+// keep what Jamf Pro holds, through an update the write full-replaces, and
+// through an import with a configuration naming the group alone, which must
+// plan no change. `criteria = []` is then the only way to clear them. The live
+// checks matter because state looks the same whether the write sent the stored
+// criteria back or cleared them and a refresh read nothing.
+func TestAccResource_ProSmartMobileDeviceGroup_CriteriaSplitOwnership(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-pro-smdg-retain-" + suffix
+
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_5_0),
+		},
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: configTwoCriteria(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "2"),
+					checkLiveCriteriaCount(t, 2),
+				),
+			},
+			{
+				Config: configNameOnly(name, "Criteria left to Jamf Pro"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceAddress, "description", "Criteria left to Jamf Pro"),
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "2"),
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.1.search_type", "is not"),
+					checkLiveCriteriaCount(t, 2),
+				),
+			},
+			{
+				Config: fmt.Sprintf(`
+					resource "jamfplatform_pro_smart_mobile_device_group" "test" {
+						name = %q
+					}
+				`, name),
+				ResourceName:    resourceAddress,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+			},
+			{
+				Config: fmt.Sprintf(`
+					resource "jamfplatform_pro_smart_mobile_device_group" "test" {
+						name     = %q
+						criteria = []
+					}
+				`, name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "0"),
+					checkLiveCriteriaCount(t, 0),
+				),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProSmartMobileDeviceGroup_CreateWithoutCriteria creates a
+// group whose configuration never mentions criteria. The attribute is
+// Optional+Computed, so it plans unknown on this create, and nothing short of a
+// real apply proves the resource decodes that and settles it to null.
+func TestAccResource_ProSmartMobileDeviceGroup_CreateWithoutCriteria(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-pro-smdg-nocriteria-" + suffix
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: configNameOnly(name, "Managed by the acceptance suite"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(resourceAddress, "criteria.#"),
+					checkLiveCriteriaCount(t, 0),
+				),
+			},
+		},
+	})
+}
+
 // TestAccResource_ProSmartMobileDeviceGroup_Basic is the update round-trip:
 // create, grow the criteria and edit both scalars, shrink the criteria, clear
 // them, then import.

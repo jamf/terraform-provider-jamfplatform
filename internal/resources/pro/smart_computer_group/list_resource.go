@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/filters"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/listtimeouts"
@@ -239,6 +240,9 @@ func (r *SmartComputerGroupListResource) hydrate(ctx context.Context, result *li
 		PlatformID: progroups.PlatformIDValue(byJamfProID, group.ID),
 		Timeouts:   helpers.NewResourceTimeoutsNullValue(smartComputerGroupTimeoutAttributeTypes),
 	}
-	assignSmartComputerGroupResourceModel(&state, got)
+	result.Diagnostics.Append(assignSmartComputerGroupResourceModel(itemCtx, &state, got, criteria.FlattenComputerSmartGroupCriteria(got.Criteria))...)
+	if result.Diagnostics.HasError() {
+		return
+	}
 	result.Diagnostics.Append(result.Resource.Set(ctx, &state)...)
 }

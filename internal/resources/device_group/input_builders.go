@@ -13,10 +13,13 @@ import (
 )
 
 // expandDeviceGroupCriteria converts Terraform models into API representations.
+//
+// The result is never nil, an empty slice for empty input, because the caller
+// sends it only for a known criteria list and an empty array is the clear: a nil
+// slice behind the body's pointer marshals as JSON null, which the update treats
+// as "leave the criteria alone". criteriaForWrite decides which of the two a
+// write sends.
 func expandDeviceGroupCriteria(criteria []DeviceGroupCriteriaModel) []devicegroups.DeviceGroupCriteriaRepresentationV1 {
-	if len(criteria) == 0 {
-		return nil
-	}
 	result := make([]devicegroups.DeviceGroupCriteriaRepresentationV1, 0, len(criteria))
 	for idx, c := range criteria {
 		if !helpers.IsConfiguredValue(c.AttributeName) {

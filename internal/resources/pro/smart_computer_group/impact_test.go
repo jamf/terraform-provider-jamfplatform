@@ -6,9 +6,11 @@ package smart_computer_group
 import (
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/impact"
 )
 
@@ -24,22 +26,43 @@ func criterion(name, searchType, value string) criteria.CriterionModel {
 	}
 }
 
-func groupModel(name, siteID string, criteriaModels ...criteria.CriterionModel) SmartComputerGroupResourceModel {
+func groupModel(t *testing.T, name, siteID string, criteriaModels ...criteria.CriterionModel) SmartComputerGroupResourceModel {
+	t.Helper()
+	list, diags := criteria.CriteriaListValue(t.Context(), criteriaModels)
+	if diags.HasError() {
+		t.Fatalf("building the criteria list: %v", diags)
+	}
 	return SmartComputerGroupResourceModel{
 		ID:          types.StringValue("41"),
 		PlatformID:  types.StringValue("11111111-2222-3333-4444-555555555555"),
 		Name:        types.StringValue(name),
 		Description: types.StringValue("placeholder note"),
 		SiteID:      types.StringValue(siteID),
-		Criteria:    criteriaModels,
+		Criteria:    list,
+		Timeouts:    helpers.NewResourceTimeoutsNullValue(smartComputerGroupTimeoutAttributeTypes),
 	}
+}
+
+// inputsOf reads the membership inputs out of a plan holding model, through
+// the same attribute-level reader ModifyPlan uses.
+func inputsOf(t *testing.T, model SmartComputerGroupResourceModel) membershipInputs {
+	t.Helper()
+	plan := tfsdk.Plan{Schema: resourceSchema(t)}
+	if diags := plan.Set(t.Context(), &model); diags.HasError() {
+		t.Fatalf("building the plan: %v", diags)
+	}
+	got, ok := membershipInputsFrom(t.Context(), plan)
+	if !ok {
+		t.Fatal("the membership inputs must be readable from a settled plan")
+	}
+	return got
 }
 
 // TestMembershipFor_AlwaysUndetermined pins the fact that a smart group's
 // post-change membership is Jamf Pro's to decide, so the alert never reports a
 // figure for it.
 func TestMembershipFor_AlwaysUndetermined(t *testing.T) {
-	base := groupModel("placeholder group", "-1", criterion("Operating System Version", "like", "26."))
+	base := inputsOf(t, groupModel(t, "placeholder group", "-1", criterion("Operating System Version", "like", "26.")))
 	got := membershipFor(base, base)
 
 	if got.Undetermined != impact.CriteriaUndetermined {
@@ -58,17 +81,30 @@ func TestMembershipFor_AlwaysUndetermined(t *testing.T) {
 // not on a rename or a note.
 func TestMembershipChanging_RenameIsNotAMembershipChange(t *testing.T) {
 	sameCriteria := criterion("Operating System Version", "like", "26.")
-	state := groupModel("placeholder group", "-1", sameCriteria)
-	plan := groupModel("placeholder group renamed", "-1", sameCriteria)
+	stateModel := groupModel(t, "placeholder group", "-1", sameCriteria)
+	state := inputsOf(t, stateModel)
 
-	if membershipChanging(plan, state) {
+	if membershipChanging(inputsOf(t, groupModel(t, "placeholder group renamed", "-1", sameCriteria)), state) {
 		t.Error("a rename must not read as a membership change")
 	}
 
-	plan = state
-	plan.Description = types.StringValue("a different note")
-	if membershipChanging(plan, state) {
+	noted := stateModel
+	noted.Description = types.StringValue("a different note")
+	if membershipChanging(inputsOf(t, noted), state) {
 		t.Error("a description edit must not read as a membership change")
+	}
+}
+
+// TestMembershipChanging_UnknownCriteriaAreAChange pins that criteria the
+// configuration derives from something not yet created are reported as a
+// change, since nothing at plan time says they are not one.
+func TestMembershipChanging_UnknownCriteriaAreAChange(t *testing.T) {
+	stateModel := groupModel(t, "placeholder group", "-1", criterion("Operating System Version", "like", "26."))
+	planModel := stateModel
+	planModel.Criteria = types.ListUnknown(criteria.CriterionObjectType())
+
+	if !membershipChanging(inputsOf(t, planModel), inputsOf(t, stateModel)) {
+		t.Error("an unknown criteria list must read as a membership change")
 	}
 }
 
@@ -77,8 +113,8 @@ func TestMembershipChanging_RenameIsNotAMembershipChange(t *testing.T) {
 // who is in it even when the criteria are untouched.
 func TestMembershipChanging_SiteMoveIsAMembershipChange(t *testing.T) {
 	sameCriteria := criterion("Operating System Version", "like", "26.")
-	state := groupModel("placeholder group", "-1", sameCriteria)
-	plan := groupModel("placeholder group", "7", sameCriteria)
+	state := inputsOf(t, groupModel(t, "placeholder group", "-1", sameCriteria))
+	plan := inputsOf(t, groupModel(t, "placeholder group", "7", sameCriteria))
 
 	if !membershipChanging(plan, state) {
 		t.Error("moving the group to a site must read as a membership change")

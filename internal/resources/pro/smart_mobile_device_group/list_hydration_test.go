@@ -8,6 +8,7 @@ import (
 
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/listhydration"
 )
 
@@ -19,7 +20,9 @@ func TestListHydration_SmartMobileDeviceGroupResourceModel(t *testing.T) {
 	listhydration.Fill(w)
 	state := &SmartMobileDeviceGroupResourceModel{}
 
-	assignSmartMobileDeviceGroupResourceModel(state, w)
+	if diags := assignSmartMobileDeviceGroupResourceModel(t.Context(), state, w, criteria.FlattenMobileDeviceSmartGroupCriteria(&w.Criteria)); diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
 	if got := listhydration.NilBlocks(state); len(got) != 0 {
 		t.Errorf("list path left blocks null: %v", got)
 	}

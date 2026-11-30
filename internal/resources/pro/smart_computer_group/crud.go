@@ -45,6 +45,19 @@
 //     on create and on an update that changes it. That route takes the PLATFORM
 //     identifier; a Jamf Pro id answers 404.
 //
+// The fallback can store less than it was sent. A patch reporting criterion
+// naming a title the tenant has no patch software title for is refused by v3,
+// repeated through /JSSResource/computergroups, accepted there, and stored with
+// no criteria at all (issue #606, reported against Jamf Pro 11.34.0; not
+// re-probed here). A smart group with no criteria holds every computer, so
+// every write compares the criteria it read back with the ones it sent
+// (missingCriteria): a create that comes up short deletes the group again, an
+// update records what Jamf Pro holds, and both name what was left out.
+//
+// Criteria are Optional+Computed with UseStateForUnknown, and the write replaces
+// the whole list, so a configuration that omits them plans the stored list and
+// the write sends it back. That is what keeps them; `criteria = []` is the clear.
+//
 // Status: current.
 
 package smart_computer_group
@@ -176,7 +189,15 @@ func (r *SmartComputerGroupResource) suppressEquivalentCriteria(ctx context.Cont
 // deferred carries the diagnostics that must not reach the operator until state
 // is written. The fallback create can leave one thing undone — a description it
 // could not write — and reporting that before the state is set would fail the
-// apply with the group already made and nothing in Terraform naming it.
+// apply with the group already made and nothing in Terraform naming it. The
+// fallback's own notice waits there too, because it says the group is correct,
+// and a group Jamf Pro stored without some of its criteria is not.
+//
+// A group Jamf Pro stored with fewer criteria than were written is deleted
+// again rather than recorded (issue #606); see removeGroupMissingCriteria.
+//
+// An omitted criteria list plans unknown here, decodes to no criteria and
+// writes none, and the read records it as null.
 func (r *SmartComputerGroupResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	defer r.pd.CollisionChecker().NoteManagedState(ctx, resourceTypeName, &resp.State)
 	var plan SmartComputerGroupResourceModel
@@ -193,16 +214,20 @@ func (r *SmartComputerGroupResource) Create(ctx context.Context, req resource.Cr
 	createCtx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
 
-	resolved, authored, dsDiags := criteria.ResolveDSGroupCriteria(createCtx, r.ldap, dsGroupObjectType, plan.Criteria)
+	planned, plannedDiags := criteria.CriteriaModelsFromList(createCtx, plan.Criteria)
+	resp.Diagnostics.Append(plannedDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	written, authored, dsDiags := criteria.ResolveDSGroupCriteria(createCtx, r.ldap, dsGroupObjectType, planned)
 	resp.Diagnostics.Append(dsDiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.Criteria = resolved
 
 	var deferred diag.Diagnostics
 
-	created, err := r.client.CreateSmartComputerGroupV3(createCtx, buildSmartComputerGroupInput(plan), true)
+	created, err := r.client.CreateSmartComputerGroupV3(createCtx, buildSmartComputerGroupInput(plan, written), true)
 	switch classifyWrite(err) {
 	case writeSucceeded:
 		if created == nil || created.ID == "" {
@@ -225,7 +250,7 @@ func (r *SmartComputerGroupResource) Create(ctx context.Context, req resource.Cr
 		}
 		plan.ID = types.StringValue(jamfProID)
 	case writeRefusedByJamfPro:
-		if !r.createThroughOlderInterface(createCtx, &plan, err, &resp.Diagnostics, &deferred) {
+		if !r.createThroughOlderInterface(createCtx, &plan, written, err, &resp.Diagnostics, &deferred) {
 			return
 		}
 	default:
@@ -237,11 +262,10 @@ func (r *SmartComputerGroupResource) Create(ctx context.Context, req resource.Cr
 		func(ctx context.Context) (*pro.SmartComputerGroupV3, error) {
 			return r.client.GetSmartComputerGroupV3(ctx, plan.ID.ValueString())
 		},
-		func(got *pro.SmartComputerGroupV3) bool { return smartComputerGroupReflectsPlan(plan, got) },
+		func(got *pro.SmartComputerGroupV3) bool { return smartComputerGroupReflectsPlan(plan, written, got) },
 	)
 	if err != nil {
-		plan.Criteria = criteria.RestoreAuthoredDSGroupCriteria(plan.Criteria, authored)
-		recordCreatedGroup(ctx, plan, resp)
+		recordCreatedGroup(ctx, plan, criteria.RestoreAuthoredDSGroupCriteria(written, authored), resp)
 		resp.Diagnostics.AddError(
 			"Created the "+groupLabel+" but could not read it back",
 			"The group exists in Jamf Pro and Terraform has recorded it, so nothing is left behind to find and import by hand. The read that fills in the rest of the values failed, so state holds what was written rather than what Jamf Pro stored, and the next plan refreshes it."+
@@ -250,8 +274,15 @@ func (r *SmartComputerGroupResource) Create(ctx context.Context, req resource.Cr
 		resp.Diagnostics.Append(deferred...)
 		return
 	}
-	assignSmartComputerGroupResourceModel(&plan, got)
-	plan.Criteria = criteria.RestoreAuthoredDSGroupCriteria(plan.Criteria, authored)
+	stored := criteria.FlattenComputerSmartGroupCriteria(got.Criteria)
+	if missing := missingCriteria(written, stored); len(missing) > 0 {
+		r.removeGroupMissingCriteria(createCtx, plan, got, criteria.RestoreAuthoredDSGroupCriteria(stored, authored), criteriaNotSavedDetail(planned, missing, len(stored)), resp)
+		return
+	}
+	resp.Diagnostics.Append(assignSmartComputerGroupResourceModel(ctx, &plan, got, criteria.RestoreAuthoredDSGroupCriteria(stored, authored))...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, smartComputerGroupIdentityModel{ID: plan.ID})...)
 	if resp.Diagnostics.HasError() {
@@ -295,14 +326,52 @@ func (r *SmartComputerGroupResource) withCreateConflictHint(err error, diags dia
 // follow-up refresh supplies what the read would have. It is the same reason the
 // fallback create's own diagnostics wait for the state to be set.
 //
-// plan reaches here as the caller's own value, so a directory-service group
+// written is the criteria the write sent, and a directory-service group
 // criterion must already be back in the form it was authored in: what is
 // recorded has to agree with the configuration, on this path exactly as on the
 // one where the read answered.
-func recordCreatedGroup(ctx context.Context, plan SmartComputerGroupResourceModel, resp *resource.CreateResponse) {
-	recorded := writtenSmartComputerGroupState(plan)
+func recordCreatedGroup(ctx context.Context, plan SmartComputerGroupResourceModel, written []criteria.CriterionModel, resp *resource.CreateResponse) {
+	recorded, diags := writtenSmartComputerGroupState(ctx, plan, written)
+	resp.Diagnostics.Append(diags...)
+	if diags.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, smartComputerGroupIdentityModel{ID: recorded.ID})...)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &recorded)...)
+}
+
+// removeGroupMissingCriteria deletes a group the create has just made when Jamf
+// Pro stored it with fewer criteria than were written, and reports which ones it
+// left out (issue #606).
+//
+// The group is deleted rather than recorded because it is live the moment the
+// write returns. Jamf Pro recalculates membership synchronously, so a group
+// missing a criterion already holds computers the configuration leaves out, one
+// missing every criterion holds every computer, and anything scoped to it acts
+// on that. Recording it would leave it tainted, and in place, until the next
+// apply replaced it.
+//
+// A delete that fails leaves no better choice than recording the group from the
+// read, so it is tainted rather than orphaned and the next apply replaces it.
+// stored is the read's criteria in the form they were authored, and detail is
+// the shortfall criteriaNotSavedDetail described.
+func (r *SmartComputerGroupResource) removeGroupMissingCriteria(ctx context.Context, plan SmartComputerGroupResourceModel, got *pro.SmartComputerGroupV3, stored []criteria.CriterionModel, detail string, resp *resource.CreateResponse) {
+	err := r.client.DeleteSmartComputerGroupV3(ctx, plan.ID.ValueString())
+	if err == nil || helpers.IsNotFoundError(err) {
+		progroups.WaitUntilGone(ctx, func(ctx context.Context) error {
+			_, err := r.client.GetSmartComputerGroupV3(ctx, plan.ID.ValueString())
+			return err
+		})
+		resp.Diagnostics.Append(criteriaNotSavedDiagnostic(detail, "Terraform has deleted the group, so nothing is left in Jamf Pro or in state."))
+		return
+	}
+	resp.Diagnostics.Append(assignSmartComputerGroupResourceModel(ctx, &plan, got, stored)...)
+	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, smartComputerGroupIdentityModel{ID: plan.ID})...)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	resp.Diagnostics.Append(criteriaNotSavedDiagnostic(detail,
+		"Terraform could not delete the group, so it is recorded as tainted and the next apply replaces it."+
+			"\n\nThe delete failed with: "+helpers.APIErrorDetail(err),
+	))
 }
 
 // createThroughOlderInterface repeats a refused create through Jamf Pro's older
@@ -319,8 +388,12 @@ func recordCreatedGroup(ctx context.Context, plan SmartComputerGroupResourceMode
 // jamfplatform_device_* construct, and resolves on a later refresh. It stops
 // being harmless only when there is also a description to write, and that
 // failure goes to deferred so Create still records the group it made.
-func (r *SmartComputerGroupResource) createThroughOlderInterface(ctx context.Context, plan *SmartComputerGroupResourceModel, modernErr error, diags, deferred *diag.Diagnostics) bool {
-	created, err := r.classicClient.CreateComputerGroupByID(ctx, "0", buildClassicSmartComputerGroupInput(*plan))
+//
+// The fallback notice goes to deferred as well. It tells the operator the group
+// is correct, so it must not reach them beside the report that Jamf Pro left
+// criteria out, which Create raises in its place.
+func (r *SmartComputerGroupResource) createThroughOlderInterface(ctx context.Context, plan *SmartComputerGroupResourceModel, written []criteria.CriterionModel, modernErr error, diags, deferred *diag.Diagnostics) bool {
+	created, err := r.classicClient.CreateComputerGroupByID(ctx, "0", buildClassicSmartComputerGroupInput(*plan, written))
 	if err != nil {
 		diags.Append(progroups.FallbackWriteDiagnostics(groupLabel, path.Root("site_id"), path.Empty(), modernErr, err)...)
 		return false
@@ -332,7 +405,7 @@ func (r *SmartComputerGroupResource) createThroughOlderInterface(ctx context.Con
 		)
 		return false
 	}
-	diags.Append(progroups.FallbackWarning(groupLabel, modernErr))
+	deferred.Append(progroups.FallbackWarning(groupLabel, modernErr))
 	plan.ID = types.StringValue(strconv.Itoa(*created.ID))
 
 	byJamfProID, bridgeDiags := progroups.PlatformIDsByJamfProID(ctx, r.client, r.pd, deviceType, groupKind)
@@ -349,7 +422,7 @@ func (r *SmartComputerGroupResource) createThroughOlderInterface(ctx context.Con
 		)
 		return true
 	}
-	if err := r.setDescription(ctx, *plan); err != nil {
+	if err := r.setDescription(ctx, *plan, written); err != nil {
 		deferred.AddError(
 			"Created the "+groupLabel+" but could not save its description",
 			"The group exists in Jamf Pro with its name, site and criteria, and Terraform has recorded it. The separate write that saves the description failed, so the description is still unset. Apply again to finish it — nothing needs changing in the configuration."+
@@ -378,13 +451,14 @@ func (r *SmartComputerGroupResource) createThroughOlderInterface(ctx context.Con
 // criteria revert, permanently, and only the description survives
 // (reproduced 2026-10-20, 2 of 2 runs with no gap, 0 of 4 with 300 ms or more).
 // A read that fails or never settles does not block the patch, which is what
-// was sent before this wait existed.
-func (r *SmartComputerGroupResource) setDescription(ctx context.Context, plan SmartComputerGroupResourceModel) error {
+// was sent before this wait existed. written is the criteria the fallback write
+// sent, which is what the wait compares against.
+func (r *SmartComputerGroupResource) setDescription(ctx context.Context, plan SmartComputerGroupResourceModel, written []criteria.CriterionModel) error {
 	_, _ = progroups.ReadBackAfterWrite(ctx,
 		func(ctx context.Context) (*pro.SmartComputerGroupV3, error) {
 			return r.client.GetSmartComputerGroupV3(ctx, plan.ID.ValueString())
 		},
-		func(got *pro.SmartComputerGroupV3) bool { return fallbackWriteReflectsPlan(plan, got) },
+		func(got *pro.SmartComputerGroupV3) bool { return fallbackWriteReflectsPlan(plan, written, got) },
 	)
 	return r.client.PatchGroupV2(ctx, plan.PlatformID.ValueString(), buildDescriptionPatch(plan.Description))
 }
@@ -456,9 +530,16 @@ func (r *SmartComputerGroupResource) Read(ctx context.Context, req resource.Read
 		return
 	}
 
-	priorCriteria := state.Criteria
-	assignSmartComputerGroupResourceModel(&state, got)
-	state.Criteria = criteria.ReadbackDSGroupCriteria(readCtx, r.ldap, dsGroupObjectType, state.Criteria, priorCriteria)
+	prior, priorDiags := criteria.CriteriaModelsFromList(readCtx, state.Criteria)
+	resp.Diagnostics.Append(priorDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	stored := criteria.ReadbackDSGroupCriteria(readCtx, r.ldap, dsGroupObjectType, criteria.FlattenComputerSmartGroupCriteria(got.Criteria), prior)
+	resp.Diagnostics.Append(assignSmartComputerGroupResourceModel(readCtx, &state, got, stored)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	if state.PlatformID.IsNull() || state.PlatformID.IsUnknown() {
 		byJamfProID, bridgeDiags := progroups.PlatformIDsByJamfProID(readCtx, r.client, r.pd, deviceType, groupKind)
@@ -487,6 +568,12 @@ func (r *SmartComputerGroupResource) Read(ctx context.Context, req resource.Read
 // state for that path alone, which needs to know whether the description
 // changed: the older interface preserves the stored one, so an unchanged
 // description costs no second request.
+//
+// A configuration that omits criteria plans the stored list, which the write
+// sends back, because the write replaces the whole list and a body without the
+// stored criteria would clear them. A group Jamf Pro stored with fewer criteria
+// than were written is recorded as stored, with an error naming the ones it
+// left out (issue #606), so the next plan shows them as a change.
 func (r *SmartComputerGroupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan SmartComputerGroupResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -512,20 +599,24 @@ func (r *SmartComputerGroupResource) Update(ctx context.Context, req resource.Up
 		return
 	}
 
-	resolved, authored, dsDiags := criteria.ResolveDSGroupCriteria(updateCtx, r.ldap, dsGroupObjectType, plan.Criteria)
+	planned, plannedDiags := criteria.CriteriaModelsFromList(updateCtx, plan.Criteria)
+	resp.Diagnostics.Append(plannedDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	written, authored, dsDiags := criteria.ResolveDSGroupCriteria(updateCtx, r.ldap, dsGroupObjectType, planned)
 	resp.Diagnostics.Append(dsDiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.Criteria = resolved
 
 	var deferred diag.Diagnostics
 
-	_, err := r.client.UpdateSmartComputerGroupV3(updateCtx, plan.ID.ValueString(), buildSmartComputerGroupInput(plan))
+	_, err := r.client.UpdateSmartComputerGroupV3(updateCtx, plan.ID.ValueString(), buildSmartComputerGroupInput(plan, written))
 	switch classifyWrite(err) {
 	case writeSucceeded:
 	case writeRefusedByJamfPro:
-		if !r.updateThroughOlderInterface(updateCtx, &plan, priorDescription, err, &resp.Diagnostics, &deferred) {
+		if !r.updateThroughOlderInterface(updateCtx, &plan, written, priorDescription, err, &resp.Diagnostics, &deferred) {
 			return
 		}
 	default:
@@ -537,20 +628,30 @@ func (r *SmartComputerGroupResource) Update(ctx context.Context, req resource.Up
 		func(ctx context.Context) (*pro.SmartComputerGroupV3, error) {
 			return r.client.GetSmartComputerGroupV3(ctx, plan.ID.ValueString())
 		},
-		func(got *pro.SmartComputerGroupV3) bool { return smartComputerGroupReflectsPlan(plan, got) },
+		func(got *pro.SmartComputerGroupV3) bool { return smartComputerGroupReflectsPlan(plan, written, got) },
 	)
 	if err != nil {
 		resp.Diagnostics.AddError("Error reading the updated Jamf Pro "+groupLabel, helpers.APIErrorDetail(err))
+		resp.Diagnostics.Append(deferred...)
 		return
 	}
-	assignSmartComputerGroupResourceModel(&plan, got)
-	plan.Criteria = criteria.RestoreAuthoredDSGroupCriteria(plan.Criteria, authored)
+	stored := criteria.FlattenComputerSmartGroupCriteria(got.Criteria)
+	resp.Diagnostics.Append(assignSmartComputerGroupResourceModel(updateCtx, &plan, got, criteria.RestoreAuthoredDSGroupCriteria(stored, authored))...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, smartComputerGroupIdentityModel{ID: plan.ID})...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if missing := missingCriteria(written, stored); len(missing) > 0 {
+		resp.Diagnostics.Append(criteriaNotSavedDiagnostic(criteriaNotSavedDetail(planned, missing, len(stored)),
+			"Terraform recorded the criteria Jamf Pro holds, so the next plan shows the missing ones as a change.",
+		))
+		return
+	}
 	resp.Diagnostics.Append(deferred...)
 }
 
@@ -569,12 +670,15 @@ func (r *SmartComputerGroupResource) Update(ctx context.Context, req resource.Up
 // import whose bridge lookup had failed, or a fallback create whose own lookup
 // did — resolves it here rather than abandoning the description, and keeps what
 // it resolved on the model so state carries it too.
-func (r *SmartComputerGroupResource) updateThroughOlderInterface(ctx context.Context, plan *SmartComputerGroupResourceModel, priorDescription types.String, modernErr error, diags, deferred *diag.Diagnostics) bool {
-	if err := r.classicClient.UpdateComputerGroupByID(ctx, plan.ID.ValueString(), buildClassicSmartComputerGroupInput(*plan)); err != nil {
+//
+// The fallback notice goes to deferred for the reason createThroughOlderInterface
+// gives.
+func (r *SmartComputerGroupResource) updateThroughOlderInterface(ctx context.Context, plan *SmartComputerGroupResourceModel, written []criteria.CriterionModel, priorDescription types.String, modernErr error, diags, deferred *diag.Diagnostics) bool {
+	if err := r.classicClient.UpdateComputerGroupByID(ctx, plan.ID.ValueString(), buildClassicSmartComputerGroupInput(*plan, written)); err != nil {
 		diags.Append(progroups.FallbackWriteDiagnostics(groupLabel, path.Root("site_id"), path.Empty(), modernErr, err)...)
 		return false
 	}
-	diags.Append(progroups.FallbackWarning(groupLabel, modernErr))
+	deferred.Append(progroups.FallbackWarning(groupLabel, modernErr))
 
 	if !descriptionNeedsWrite(plan.Description, priorDescription) {
 		return true
@@ -592,7 +696,7 @@ func (r *SmartComputerGroupResource) updateThroughOlderInterface(ctx context.Con
 		)
 		return true
 	}
-	if err := r.setDescription(ctx, *plan); err != nil {
+	if err := r.setDescription(ctx, *plan, written); err != nil {
 		deferred.AddError(
 			"Updated the "+groupLabel+" but could not save its description",
 			"The group's name, site and criteria are saved. The separate write that saves the description failed, so the description still reads as it did before. Apply again to finish it — nothing needs changing in the configuration."+

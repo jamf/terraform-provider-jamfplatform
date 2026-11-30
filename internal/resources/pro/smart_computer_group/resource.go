@@ -55,12 +55,12 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
-	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -208,13 +208,14 @@ func (r *SmartComputerGroupResource) Schema(ctx context.Context, req resource.Sc
 				},
 			},
 			"criteria": schema.ListNestedAttribute{
-				MarkdownDescription: "Criteria Jamf Pro evaluates to decide who is in the group, in evaluation order. A criterion naming a directory service group takes the group name and the provider resolves it, or the stored reference value if you already have one. Omit the attribute for a group with no criteria; an empty list is refused, because Jamf Pro reports such a group with no criteria at all and a configuration asking for an empty one would never settle.",
+				MarkdownDescription: "Criteria Jamf Pro evaluates to decide who is in the group, in evaluation order. A criterion naming a directory service group takes the group name and the provider resolves it, or the stored reference value if you already have one. Omitting the attribute leaves any existing criteria untouched; they are not cleared on an unrelated update. Set it to `[]` to remove all criteria, which makes the group match every computer.",
 				Optional:            true,
-				Validators: []validator.List{
-					listvalidator.SizeAtLeast(1),
-				},
+				Computed:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: criteria.CriterionAttributes(criteria.Operators),
+				},
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"timeouts": timeouts.Attributes(ctx, timeouts.Opts{

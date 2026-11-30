@@ -51,8 +51,9 @@ func BuildComputerSmartGroupCriteria(models []CriterionModel) []pro.ComputerSmar
 
 // FlattenComputerSmartGroupCriteria maps the computer smart-group criteria read
 // back from Jamf Pro to plan models. The server is authoritative for every
-// field. Returns nil for an absent or empty slice, so a group with no criteria
-// round-trips as a null list rather than an empty one.
+// field. Returns nil for an absent or empty slice; CriteriaStateValue then
+// decides whether a resource records a group with no criteria as null or as an
+// empty list.
 func FlattenComputerSmartGroupCriteria(src *[]pro.ComputerSmartGroupCriteriaV2) []CriterionModel {
 	if src == nil || len(*src) == 0 {
 		return nil

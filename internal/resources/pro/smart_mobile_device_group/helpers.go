@@ -50,8 +50,9 @@ func resolvePlatformIDForRead(ctx context.Context, client *pro.Client, pd *provi
 // criteriaAtPlanTime reads this group's criteria out of one side of a plan.
 //
 // It is a thin wrapper over criteria.CriteriaAtPlanTime, which carries the
-// reasoning: the resource model's criteria field is a Go slice, and the
-// framework cannot put an unknown into one without aborting the plan.
+// reasoning: decoding into a slice of criteria cannot hold an unknown, so the
+// list is read as a types.List and an unsettled one is reported rather than
+// aborting the plan.
 func criteriaAtPlanTime(ctx context.Context, from criteria.AttributeSource) ([]criteria.CriterionModel, bool, diag.Diagnostics) {
 	return criteria.CriteriaAtPlanTime(ctx, from, path.Root("criteria"))
 }

@@ -23,7 +23,7 @@ func TestBuildSmartComputerGroupInput_EmitsEveryScalar(t *testing.T) {
 		SiteID:      types.StringNull(),
 	}
 
-	got := buildSmartComputerGroupInput(plan)
+	got := buildSmartComputerGroupInput(plan, nil)
 
 	if got.Name != "placeholder group" {
 		t.Errorf("name: expected %q, got %q", "placeholder group", got.Name)
@@ -59,12 +59,11 @@ func TestBuildSmartComputerGroupInput_NumbersPrioritiesFromThePosition(t *testin
 	second.HasClosingParenthesis = types.BoolValue(true)
 
 	plan := SmartComputerGroupResourceModel{
-		Name:     types.StringValue("placeholder group"),
-		SiteID:   types.StringValue("7"),
-		Criteria: []criteria.CriterionModel{first, second},
+		Name:   types.StringValue("placeholder group"),
+		SiteID: types.StringValue("7"),
 	}
 
-	got := buildSmartComputerGroupInput(plan)
+	got := buildSmartComputerGroupInput(plan, []criteria.CriterionModel{first, second})
 	if got.Criteria == nil {
 		t.Fatal("criteria must be emitted")
 	}

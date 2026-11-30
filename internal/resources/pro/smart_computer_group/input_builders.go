@@ -25,10 +25,13 @@ import (
 //
 // Criteria come from the shared builder, which is always non-nil: an empty slice
 // is how the resource removes every criterion, and the endpoint treats it the
-// same way as omitting the key.
-func buildSmartComputerGroupInput(plan SmartComputerGroupResourceModel) *pro.SmartComputerGroupV3 {
+// same way as omitting the key. written is the planned list already decoded and
+// resolved, and it is the whole list even when the configuration omits the
+// attribute: the plan modifier carries the stored criteria into the plan, and
+// sending them back is the only way a full-replace write leaves them in place.
+func buildSmartComputerGroupInput(plan SmartComputerGroupResourceModel, written []criteria.CriterionModel) *pro.SmartComputerGroupV3 {
 	description := descriptionForWrite(plan.Description)
-	built := criteria.BuildComputerSmartGroupCriteria(plan.Criteria)
+	built := criteria.BuildComputerSmartGroupCriteria(written)
 	return &pro.SmartComputerGroupV3{
 		Name:        plan.Name.ValueString(),
 		Description: &description,
@@ -65,10 +68,13 @@ func descriptionForWrite(planned types.String) string {
 //
 // Computers stays nil. A smart group has no membership payload and sending one
 // answers 409 "Unable to match computer".
-func buildClassicSmartComputerGroupInput(plan SmartComputerGroupResourceModel) *proclassic.ComputerGroupPost {
+//
+// written is the same decoded and resolved list buildSmartComputerGroupInput
+// takes, so both paths send identical criteria.
+func buildClassicSmartComputerGroupInput(plan SmartComputerGroupResourceModel, written []criteria.CriterionModel) *proclassic.ComputerGroupPost {
 	name := plan.Name.ValueString()
 	isSmart := true
-	built := criteria.BuildCriterionSlice(plan.Criteria)
+	built := criteria.BuildCriterionSlice(written)
 	return &proclassic.ComputerGroupPost{
 		Name:     &name,
 		IsSmart:  &isSmart,

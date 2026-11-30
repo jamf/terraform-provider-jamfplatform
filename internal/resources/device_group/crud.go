@@ -42,57 +42,119 @@ func isDeletePropagationConflict(err error) bool {
 	return apiErr.HasStatus(http.StatusNotAcceptable) || apiErr.HasStatus(http.StatusConflict)
 }
 
-// ModifyPlan suppresses a no-op diff when a directory-service group criterion's
-// planned value is a different REPRESENTATION of the same group already in state
-// (a raw base64 value swapped for the equivalent group name, or vice versa).
-// Skips create (no prior state) and destroy (no plan); soft — any resolve
-// failure leaves the diff intact.
+// ModifyPlan raises the name collision check and the membership impact alert,
+// suppresses a criteria diff that is only a change of representation, and then
+// settles member_count on a plan that changes nothing else.
+//
+// The collision check and the impact alert run ahead of everything else: a
+// group entering or leaving management changes what everything scoped to it
+// applies to, so a create and a destroy both deserve an alert even though
+// neither needs the suppression that follows.
 func (r *DeviceGroupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	// Runs ahead of the create/destroy guard below: a group entering or leaving
-	// management changes what everything scoped to it applies to, so both deserve
-	// an impact alert even though neither needs the criteria suppression that
-	// follows.
 	r.reportNameCollision(ctx, req, resp)
 	r.reportMembershipImpact(ctx, req, resp)
+	r.suppressEquivalentCriteria(ctx, req, resp)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	settleMemberCount(ctx, req, resp)
+}
 
+// suppressEquivalentCriteria suppresses a no-op diff when a directory-service
+// group criterion's planned value is a different REPRESENTATION of the same
+// group already in state (a raw base64 value swapped for the equivalent group
+// name, or vice versa), and likewise a Jamf-group name<->id swap (11.29 reads a
+// member-of value back as the group id). The two criterion families have
+// disjoint names, so the two passes never touch the same element. Skips create
+// (no prior state) and destroy (no plan); soft — any resolve failure leaves the
+// diff intact. The plan is only touched when a representation actually
+// collapsed.
+//
+// If suppression reconciled the criteria back to state, the swap is a pure
+// representation change with no membership impact. member_count is Computed
+// WITHOUT UseStateForUnknown, so the framework has already flipped it to unknown
+// for the (now-reverted) update, leaving a phantom "member_count -> known after
+// apply" diff. It is restored from state so a representation-only swap yields
+// an empty plan. Safe: member_count depends only on membership, which is
+// unchanged when the criteria are equal. (id / jamf_pro_id / members already use
+// UseStateForUnknown and need no such restore.)
+func (r *DeviceGroupResource) suppressEquivalentCriteria(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || r.proClient == nil {
 		return
 	}
 	var plan, state DeviceGroupResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() || len(plan.Criteria) == 0 {
+	if resp.Diagnostics.HasError() {
 		return
 	}
-	// Suppress no-op representation swaps for both criterion families: a
-	// directory-service group base64<->name swap, and a Jamf-group name<->id swap
-	// (11.29 reads a member-of value back as the group id). Disjoint criterion
-	// names, so the two passes never touch the same element.
-	suppressed := suppressEquivalentDSGroupCriteria(ctx, r.proClient, plan.Criteria, state.Criteria)
-	suppressed = suppressEquivalentGroupRefCriteria(ctx, r.groupRef, dsObjectType(plan.DeviceType.ValueString()), suppressed, state.Criteria)
+	planned, plannedDiags := deviceGroupCriteriaModels(ctx, plan.Criteria)
+	prior, priorDiags := deviceGroupCriteriaModels(ctx, state.Criteria)
+	resp.Diagnostics.Append(plannedDiags...)
+	resp.Diagnostics.Append(priorDiags...)
+	if resp.Diagnostics.HasError() || len(planned) == 0 {
+		return
+	}
+	suppressed := suppressEquivalentDSGroupCriteria(ctx, r.proClient, planned, prior)
+	suppressed = suppressEquivalentGroupRefCriteria(ctx, r.groupRef, dsObjectType(plan.DeviceType.ValueString()), suppressed, prior)
 	changed := false
 	for i := range suppressed {
-		if !suppressed[i].AttributeValue.Equal(plan.Criteria[i].AttributeValue) {
+		if !suppressed[i].AttributeValue.Equal(planned[i].AttributeValue) {
 			changed = true
 			break
 		}
 	}
 	if !changed {
-		return // additive: only touch the plan when a representation actually collapsed
+		return
 	}
-	plan.Criteria = suppressed
-	// If suppression reconciled the criteria back to state, the swap is a pure
-	// representation change with no membership impact. member_count is Computed
-	// WITHOUT UseStateForUnknown, so core has already flipped it to unknown for the
-	// (now-reverted) update — leaving a phantom "member_count -> known after apply"
-	// diff. Restore it from state so a representation-only swap yields an empty
-	// plan. Safe: member_count depends only on membership, which is unchanged when
-	// the criteria are equal. (id / jamf_pro_id / members already use
-	// UseStateForUnknown and need no such restore.)
-	if deviceGroupCriteriaEqual(plan.Criteria, state.Criteria) {
+	suppressedList, listDiags := deviceGroupCriteriaListValue(ctx, suppressed, plan.Criteria)
+	resp.Diagnostics.Append(listDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	plan.Criteria = suppressedList
+	if deviceGroupCriteriaEqual(suppressed, prior) {
 		plan.MemberCount = state.MemberCount
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+}
+
+// settleMemberCount plans the stored member_count on a plan that would
+// otherwise change nothing, so a configuration that omits criteria plans clean.
+//
+// member_count is Computed with no plan modifier, because Jamf recomputes a
+// smart group's membership on its own schedule and a carried count would fail
+// the apply that follows a membership edit. So the framework marks it unknown
+// on every plan whose proposed state differs from prior state. An omitted
+// criteria list makes them differ on every plan: Terraform core proposes the
+// null configuration for an Optional+Computed nested attribute whose stored
+// elements hold values that are not Computed (objchange.optionalValueNotComputable,
+// Terraform 1.17.2), and UseStateForUnknown then plans the stored list back.
+// What is left is a plan equal to state except for an unknown member_count,
+// which Terraform shows as an update in place on every run (issue #603, the
+// import with a minimal configuration). Planning the stored count turns that
+// into the no-op it is.
+//
+// Only a plan that equals state everywhere else is touched, so no apply ever
+// runs against a carried count, and a plan that changes anything keeps
+// member_count unknown as before.
+func settleMemberCount(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() {
+		return
+	}
+	var stored types.Int64
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("member_count"), &stored)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	candidate := resp.Plan
+	resp.Diagnostics.Append(candidate.SetAttribute(ctx, path.Root("member_count"), stored)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if candidate.Raw.Equal(req.State.Raw) {
+		resp.Plan = candidate
+	}
 }
 
 // deviceGroupCriteriaEqual reports whether two criteria slices are identical
@@ -167,17 +229,13 @@ func (r *DeviceGroupResource) Create(ctx context.Context, req resource.CreateReq
 	var authoredGroupRefs map[string]string
 	switch strings.ToLower(plan.GroupType.ValueString()) {
 	case "smart":
-		resolved, authored, dsDiags := resolveDSGroupCriteria(createCtx, r.proClient, dsObjectType(plan.DeviceType.ValueString()), plan.Criteria)
-		resp.Diagnostics.Append(dsDiags...)
+		wire, dsGroups, groupRefs, criteriaDiags := r.resolvePlannedCriteria(createCtx, &plan)
+		resp.Diagnostics.Append(criteriaDiags...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		plan.Criteria = resolved
-		authoredDSGroups = authored
-		var wireCriteria []DeviceGroupCriteriaModel
-		wireCriteria, authoredGroupRefs = resolveGroupRefWireIDs(createCtx, r.groupRef, dsObjectType(plan.DeviceType.ValueString()), plan.Criteria, r.groupRefWriteSendsID(createCtx))
-		criteria := expandDeviceGroupCriteria(wireCriteria)
-		reqBody.Criteria = &criteria
+		authoredDSGroups, authoredGroupRefs = dsGroups, groupRefs
+		reqBody.Criteria = wire
 	case "static":
 		if manageMembers {
 			members, diags := helpers.SetToStringSlice(createCtx, plan.Members)
@@ -228,8 +286,10 @@ func (r *DeviceGroupResource) Create(ctx context.Context, req resource.CreateReq
 	if !r.refreshDeviceGroupState(createCtx, created.ID, &plan, manageMembers, manageDescription, &resp.Diagnostics) {
 		return
 	}
-	plan.Criteria = restoreAuthoredDSGroupCriteria(plan.Criteria, authoredDSGroups)
-	plan.Criteria = restoreAuthoredGroupRefCriteria(plan.Criteria, authoredGroupRefs, dsObjectType(plan.DeviceType.ValueString()))
+	resp.Diagnostics.Append(restoreAuthoredCriteria(createCtx, &plan, authoredDSGroups, authoredGroupRefs)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	// resolveJamfProID degrades all Pro bridging failures to warnings so the
 	// Platform Create result is never discarded. Append diagnostics without a
@@ -343,13 +403,22 @@ func (r *DeviceGroupResource) Read(ctx context.Context, req resource.ReadRequest
 	manageMembers := manageMembersOnRead(hydrating, state.Members, members)
 	manageDescription := hydrating || helpers.IsConfiguredValue(state.Description)
 
-	priorCriteria := state.Criteria
+	priorCriteria, priorDiags := deviceGroupCriteriaModels(readCtx, state.Criteria)
+	resp.Diagnostics.Append(priorDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(assignDeviceGroupModel(readCtx, &state, grp, members, manageMembers, manageDescription)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	state.Criteria = readbackDSGroupCriteria(readCtx, r.proClient, state.Criteria, priorCriteria)
-	state.Criteria = readbackGroupRefCriteria(readCtx, r.groupRef, dsObjectType(state.DeviceType.ValueString()), state.Criteria, priorCriteria)
+	resp.Diagnostics.Append(rewriteCriteria(readCtx, &state.Criteria, func(read []DeviceGroupCriteriaModel) []DeviceGroupCriteriaModel {
+		read = readbackDSGroupCriteria(readCtx, r.proClient, read, priorCriteria)
+		return readbackGroupRefCriteria(readCtx, r.groupRef, dsObjectType(state.DeviceType.ValueString()), read, priorCriteria)
+	})...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	jamfProID, jamfProDiags := resolveJamfProID(readCtx, r.proClient, r.pd, state.ID.ValueString())
 	resp.Diagnostics.Append(jamfProDiags...)
@@ -364,6 +433,11 @@ func (r *DeviceGroupResource) Read(ctx context.Context, req resource.ReadRequest
 }
 
 // Update updates name/description/criteria and reconciles membership for static groups.
+//
+// A smart group's criteria are written from the plan, and a configuration that
+// omits them plans the stored list (Optional+Computed with UseStateForUnknown),
+// so the write sends that list back and they are kept. `criteria = []` sends an
+// empty array, which clears them. See criteriaForWrite for the one null case.
 func (r *DeviceGroupResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan DeviceGroupResourceModel
 
@@ -397,17 +471,13 @@ func (r *DeviceGroupResource) Update(ctx context.Context, req resource.UpdateReq
 	var authoredDSGroups map[string]string
 	var authoredGroupRefs map[string]string
 	if strings.ToLower(plan.GroupType.ValueString()) == "smart" {
-		resolved, authored, dsDiags := resolveDSGroupCriteria(updateCtx, r.proClient, dsObjectType(plan.DeviceType.ValueString()), plan.Criteria)
-		resp.Diagnostics.Append(dsDiags...)
+		wire, dsGroups, groupRefs, criteriaDiags := r.resolvePlannedCriteria(updateCtx, &plan)
+		resp.Diagnostics.Append(criteriaDiags...)
 		if resp.Diagnostics.HasError() {
 			return
 		}
-		plan.Criteria = resolved
-		authoredDSGroups = authored
-		var wireCriteria []DeviceGroupCriteriaModel
-		wireCriteria, authoredGroupRefs = resolveGroupRefWireIDs(updateCtx, r.groupRef, dsObjectType(plan.DeviceType.ValueString()), plan.Criteria, r.groupRefWriteSendsID(updateCtx))
-		criteria := expandDeviceGroupCriteria(wireCriteria)
-		updateReq.Criteria = &criteria
+		authoredDSGroups, authoredGroupRefs = dsGroups, groupRefs
+		updateReq.Criteria = wire
 	}
 
 	if err := r.client.UpdateDeviceGroup(updateCtx, plan.ID.ValueString(), updateReq); err != nil {
@@ -450,8 +520,10 @@ func (r *DeviceGroupResource) Update(ctx context.Context, req resource.UpdateReq
 	if !r.refreshDeviceGroupState(updateCtx, plan.ID.ValueString(), &plan, manageMembers, manageDescription, &resp.Diagnostics) {
 		return
 	}
-	plan.Criteria = restoreAuthoredDSGroupCriteria(plan.Criteria, authoredDSGroups)
-	plan.Criteria = restoreAuthoredGroupRefCriteria(plan.Criteria, authoredGroupRefs, dsObjectType(plan.DeviceType.ValueString()))
+	resp.Diagnostics.Append(restoreAuthoredCriteria(updateCtx, &plan, authoredDSGroups, authoredGroupRefs)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	jamfProID, jamfProDiags := resolveJamfProID(updateCtx, r.proClient, r.pd, plan.ID.ValueString())
 	resp.Diagnostics.Append(jamfProDiags...)
