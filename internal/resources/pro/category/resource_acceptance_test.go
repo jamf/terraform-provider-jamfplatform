@@ -111,7 +111,8 @@ func TestAccResource_ProCategory_AstralCharacterRejected(t *testing.T) {
 			{
 				Config: fmt.Sprintf(`
 					resource "jamfplatform_pro_category" "test" {
-						name = %q
+						name     = %q
+						priority = 9
 					}
 				`, name),
 				PlanOnly:    true,
