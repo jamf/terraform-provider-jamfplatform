@@ -18,7 +18,9 @@ import (
 // `ServerToken` and `ServerTokenWoVersion` together form the WriteOnly token
 // rotation pair: the plaintext base64 server token is sent on the wire but
 // never persisted in Terraform state; bumping `ServerTokenWoVersion` triggers
-// a `ReplaceDeviceEnrollmentTokenV1` call on Update.
+// a `ReplaceDeviceEnrollmentTokenV1` call on Update. Both are Optional and
+// paired: a configuration omitting both keeps the stored token, and a create
+// requires them (requireServerTokenOnCreate).
 type AutomatedDeviceEnrollmentResourceModel struct {
 	ID                    types.String           `tfsdk:"id"`
 	Name                  types.String           `tfsdk:"name"`

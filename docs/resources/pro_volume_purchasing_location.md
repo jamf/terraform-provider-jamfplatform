@@ -3,7 +3,7 @@
 page_title: "jamfplatform_pro_volume_purchasing_location Resource - terraform-provider-jamfplatform"
 subcategory: ""
 description: |-
-  Manages a Jamf Pro Volume Purchasing (VPP) location. A VPP location binds a Jamf Pro tenant to an Apple Business Manager / Apple School Manager Volume Purchasing account using a .vpptoken file (already base64-encoded by Apple, so supply the file contents directly via file("/path/to/vpp.vpptoken")). On create the provider registers the location, immediately reclaims licenses to clear any client-context mismatch inherited from a previously shared token, then polls until Apple's content sync populates last_sync_time before committing the resource. The default create timeout is 30 minutes; raise it with timeouts { create = "60m" } if your tenant has a large catalog.
+  Manages a Jamf Pro Volume Purchasing (VPP) location. A VPP location binds a Jamf Pro tenant to an Apple Business Manager / Apple School Manager Volume Purchasing account using a .vpptoken file (already base64-encoded by Apple, so supply the file contents directly via file("/path/to/vpp.vpptoken")). On create, and whenever the token is replaced, the provider reclaims the location, which clears any client-context mismatch left by another server that used the same token, then waits until Apple's content sync sets last_sync_time. The default create timeout is 30 minutes; raise it with timeouts { create = "60m" } if your tenant has a large catalog.
   Required Jamf permissions
   Jamf lists this under Platform environment scope (preferred for new integrations) or Tenant scope. You choose an integration's scope when you create it in Jamf Account, and cannot change it afterwards. The provider names the scopes it accepts when you configure it, and for a few families that is wider than Jamf lists here. Grant the API integration the following permissions in Jamf Account — see Getting started with the Platform API https://developer.jamf.com/platform-api/reference/getting-started-with-platform-api. Category and Permission name the section and row of the permission picker; Actions are the boxes to tick within that row.
   | Category | Permission | Actions | API capability |
@@ -13,7 +13,7 @@ description: |-
 
 # jamfplatform_pro_volume_purchasing_location (Resource)
 
-Manages a Jamf Pro Volume Purchasing (VPP) location. A VPP location binds a Jamf Pro tenant to an Apple Business Manager / Apple School Manager Volume Purchasing account using a `.vpptoken` file (already base64-encoded by Apple, so supply the file contents directly via `file("/path/to/vpp.vpptoken")`). On create the provider registers the location, immediately reclaims licenses to clear any client-context mismatch inherited from a previously shared token, then polls until Apple's content sync populates `last_sync_time` before committing the resource. The default create timeout is 30 minutes; raise it with `timeouts { create = "60m" }` if your tenant has a large catalog.
+Manages a Jamf Pro Volume Purchasing (VPP) location. A VPP location binds a Jamf Pro tenant to an Apple Business Manager / Apple School Manager Volume Purchasing account using a `.vpptoken` file (already base64-encoded by Apple, so supply the file contents directly via `file("/path/to/vpp.vpptoken")`). On create, and whenever the token is replaced, the provider reclaims the location, which clears any client-context mismatch left by another server that used the same token, then waits until Apple's content sync sets `last_sync_time`. The default create timeout is 30 minutes; raise it with `timeouts { create = "60m" }` if your tenant has a large catalog.
 
 **Required Jamf permissions**
 
@@ -32,7 +32,9 @@ Jamf lists this under **Platform environment** scope (preferred for new integrat
 # downloaded from Apple Business Manager / Apple School Manager are sent to
 # Jamf Pro on writes but never persisted in Terraform state. The file already
 # contains a base64-encoded payload, so use `file()` (not `filebase64()`).
-# Bump `service_token_wo_version` to rotate the stored token on the next apply.
+# Creating the location needs both `service_token` and
+# `service_token_wo_version`. Bump `service_token_wo_version` to rotate the
+# stored token on the next apply, or remove both to keep the current token.
 #
 # Creating the location, and rotating its token, both wait for the Apple-side
 # content sync to finish (`last_sync_time` becomes non-null) before the apply
@@ -80,24 +82,24 @@ output "vpp_prod_purchased_apps" {
 
 ### Required
 
-> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
-
 - `name` (String) Display name for the VPP location in the Jamf Pro admin UI. Must not be empty.
-- `service_token` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Base64-encoded contents of the `.vpptoken` file downloaded from Apple Business Manager / Apple School Manager. The `.vpptoken` file is already a base64 string on disk, so supply it directly via `file("/path/to/vpp.vpptoken")`. Do not base64-encode it again. `WriteOnly`: the value is sent to Jamf Pro on create and on token-rotating updates, but is **never persisted in Terraform state**. Jamf Pro never returns the token on reads, so the only signal Terraform can use to rotate the stored token is the companion `service_token_wo_version` integer. The provider trims surrounding whitespace from the supplied string before sending (Apple's downloaded `.vpptoken` files often carry a trailing newline that Jamf Pro rejects).
-- `service_token_wo_version` (Number) Rotation trigger for the `WriteOnly` `service_token`. Bump this integer (any change) to force an update that re-sends the current `service_token` to Jamf Pro. Initial create should set `service_token_wo_version = 1`. Required because `service_token` is itself Required: keeping the companion Required keeps the rotation signal explicit in config.
 
 ### Optional
+
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
 - `auto_register_managed_users` (Boolean) Whether Jamf Pro should auto-register managed users associated with this location. Jamf Pro decides the default on create. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `automatically_populate_purchased_content` (Boolean) Whether Jamf Pro should automatically populate purchased content from Apple after every sync. Jamf Pro decides the default on create. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `send_notification_when_no_longer_assigned` (Boolean) Whether Jamf Pro should send a notification when a previously-assigned content item is no longer assigned to the location. Jamf Pro decides the default on create. Omit to leave the current value untouched; set `true`/`false` to change it.
+- `service_token` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Contents of the `.vpptoken` file downloaded from Apple Business Manager or Apple School Manager. The file is already base64-encoded, so pass it with `file("/path/to/vpp.vpptoken")` and do not encode it again. Required to create the location and to replace its token. Set it together with `service_token_wo_version`, and omit both to keep the stored token, including after an import. Terraform does not keep the token in state, and Jamf Pro never returns it.
+- `service_token_wo_version` (Number) Rotation trigger for `service_token`. Set it with the token, for example to `1`, and change it to send a new token. On each change the provider sends the token, reclaims the location and waits for Apple's next content sync, as on create. Omit both to keep the stored token.
 - `site_id` (String) Optional Jamf Pro site ID to associate with this VPP location. Jamf Pro reports the sentinel `"-1"` when no site is set; the provider mirrors whatever Jamf Pro reports into state and does not apply a default. Omit to leave the current value untouched; set `-1` to clear the site association. The provider rejects `""` and `0` at plan time.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only
 
 - `apple_id` (String) Apple ID associated with the uploaded service token.
-- `client_context_mismatch` (Boolean) Whether Jamf Pro detected a client-context mismatch for this location. Should be `false` after a successful create, because the provider reclaims licenses immediately after registering the location to clear residual mismatches inherited from a previously shared service token. Returned by Jamf Pro; not user-settable. Jamf Pro recomputes this value on every read so the attribute is shown as `(known after apply)` on update.
+- `client_context_mismatch` (Boolean) Whether Jamf Pro detected a client-context mismatch for this location, which happens when another server used the same service token. Should be `false` after a successful create or token replacement, because the provider reclaims the location at both points. Returned by Jamf Pro; not user-settable. Jamf Pro recomputes this value on every read so the attribute is shown as `(known after apply)` on update.
 - `content` (Attributes List) Apple-returned purchased-content catalog for this location, one row per `adam_id`. Returned by Jamf Pro; not user-settable. Consumers such as the mobile device app and Mac app resources can look up `license_count_total` / `license_count_in_use` for a given `adam_id` to verify a license is available before assigning. The catalog mirrors the most recent Apple sync, which can update independently of Terraform applies, so the attribute is shown as `(known after apply)` on every update. (see [below for nested schema](#nestedatt--content))
 - `country_code` (String) Apple-returned country code for the location.
 - `email` (String) Apple-returned contact email for the location.
@@ -146,5 +148,13 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 # Copyright Jamf Software LLC 2026
 # SPDX-License-Identifier: MPL-2.0
 
+# Import an existing Volume Purchasing location by its Jamf Pro ID.
+#
+# An import cannot restore the service token, because Jamf Pro never returns
+# it. Omit `service_token` and `service_token_wo_version` to keep the token
+# the location already has. The first plan after the import is then
+# empty, and no apply sends the token or reclaims the location until you add
+# both. Generated configuration (`-generate-config-out`) writes `null` for the
+# two attributes, which keeps the stored token too.
 terraform import jamfplatform_pro_volume_purchasing_location.example "1"
 ```

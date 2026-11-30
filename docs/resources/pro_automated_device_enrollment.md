@@ -31,7 +31,9 @@ Jamf lists this under **Platform environment** scope (preferred for new integrat
 # `server_token` is `WriteOnly`. The base64-encoded contents of the `.p7m`
 # server token downloaded from Apple Business Manager / Apple School Manager
 # are sent to Jamf Pro on writes but never persisted in Terraform state.
-# Bump `server_token_wo_version` to rotate the stored token on the next apply.
+# Creating the instance needs both `server_token` and `server_token_wo_version`.
+# Bump `server_token_wo_version` to rotate the stored token on the next apply,
+# or remove both to keep the token Jamf Pro already holds.
 #
 # The token is generated against a tenant-specific MDM public key. Pull the
 # tenant's key with the companion data source
@@ -63,14 +65,14 @@ output "ade_prod_token_expiration" {
 
 ### Required
 
-> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
-
 - `name` (String) Display name for the ADE instance in the Jamf Pro admin UI. Must not be empty.
-- `server_token` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Base64-encoded contents of the `.p7m` server token downloaded from Apple Business Manager / Apple School Manager for this MDM server. `WriteOnly`: the value is sent to Jamf Pro on create and on token-rotating updates, and **never persisted in Terraform state**. Jamf Pro also never returns the token on reads, so the only signal Terraform can use to rotate the stored token is the companion `server_token_wo_version` integer. The provider trims surrounding whitespace and then base64-decodes the supplied string to raw bytes before sending; a decode failure surfaces as a plan-time diagnostic.
-- `server_token_wo_version` (Number) Rotation trigger for the `WriteOnly` `server_token`. Bump this integer (any change) to force an update that re-sends the current `server_token` to Jamf Pro. Initial create should set `server_token_wo_version = 1`. Required because `server_token` is Required; keeping the companion Required keeps the rotation signal explicit in config. Bumping the value triggers a fresh Apple ADE sync, and the update blocks until Jamf Pro reports the sync as `SUCCESSFUL` (subject to `timeouts.update`, default 5 minutes).
 
 ### Optional
 
+> **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
+
+- `server_token` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Base64-encoded contents of the `.p7m` server token downloaded from Apple Business Manager or Apple School Manager for this MDM server, for example `filebase64("ade.p7m")`. Required to create the instance and to replace its token. Set it together with `server_token_wo_version`, and omit both to keep the stored token, including after an import. Terraform does not keep the token in state, and Jamf Pro never returns it.
+- `server_token_wo_version` (Number) Rotation trigger for `server_token`. Set it with the token, for example to `1`, and change it to upload a new token. Each upload starts a fresh Apple sync, and the apply waits until Jamf Pro reports the sync as `SUCCESSFUL` (subject to `timeouts`, default 5 minutes). Omit both to keep the stored token.
 - `site_id` (String) Optional Jamf Pro site ID to associate with this ADE instance. Jamf Pro reports the sentinel `"-1"` when no site is set. The provider mirrors whatever Jamf Pro reports into state and applies no default. Omit to leave the current value untouched; set `-1` to clear it.
 - `supervision_identity_id` (String) Optional Jamf Pro supervision identity ID to associate with this ADE instance. Jamf Pro reports the sentinel `"-1"` when no supervision identity is set; the provider mirrors whatever Jamf Pro reports into state and does not apply a default. Omit to leave the current value untouched; set `-1` to clear it.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
@@ -108,5 +110,16 @@ The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/c
 # Copyright Jamf Software LLC 2026
 # SPDX-License-Identifier: MPL-2.0
 
+# Import an existing Automated Device Enrollment instance by its Jamf Pro ID.
+#
+# Jamf Pro never returns the server token, so an import cannot restore
+# `server_token` or `server_token_wo_version`. Leave both out of your
+# configuration and Terraform keeps the token Jamf Pro already holds: the first
+# plan after the import is empty and the first apply uploads nothing.
+# Configuration written by `terraform plan -generate-config-out` sets both to
+# `null`, which has the same effect.
+#
+# To replace the token later, add both attributes. That apply uploads the token
+# and waits for a fresh Apple sync.
 terraform import jamfplatform_pro_automated_device_enrollment.example "1"
 ```

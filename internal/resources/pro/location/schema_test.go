@@ -57,13 +57,15 @@ func TestVolumePurchasingLocationResource_Schema(t *testing.T) {
 	}
 
 	tok := s.Attributes["service_token"]
-	if !tok.IsRequired() {
-		t.Errorf("service_token must be required")
+	if tok.IsRequired() || !tok.IsOptional() || !tok.IsWriteOnly() || !tok.IsSensitive() {
+		t.Errorf("service_token must be Optional+Sensitive+WriteOnly, got required=%v optional=%v writeOnly=%v sensitive=%v",
+			tok.IsRequired(), tok.IsOptional(), tok.IsWriteOnly(), tok.IsSensitive())
 	}
 
 	ver := s.Attributes["service_token_wo_version"]
-	if !ver.IsRequired() {
-		t.Errorf("service_token_wo_version must be required")
+	if ver.IsRequired() || !ver.IsOptional() || ver.IsComputed() {
+		t.Errorf("service_token_wo_version must be Optional only, got required=%v optional=%v computed=%v",
+			ver.IsRequired(), ver.IsOptional(), ver.IsComputed())
 	}
 
 	content := s.Attributes["content"]
