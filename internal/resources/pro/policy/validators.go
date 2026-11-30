@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"slices"
 	"strconv"
 	"time"
 
@@ -375,6 +376,65 @@ func (createAccountRequiresHomeValidator) ValidateResource(ctx context.Context, 
 // accountActionCreate is the local_accounts action Jamf Pro gates on `home`,
 // aliased from the SDK enum so the two cannot drift.
 const accountActionCreate = string(proclassic.PolicyAccountMaintenanceAccountsAccountItemActionCreate)
+
+// accountActionDisableFileVault is the local_accounts action Jamf Pro does not
+// store when the policy is written outside the admin UI, aliased from the SDK
+// enum so the two cannot drift.
+const accountActionDisableFileVault = string(proclassic.PolicyAccountMaintenanceAccountsAccountItemActionDisableFileVault)
+
+// writableAccountActions is the SDK's local_accounts action vocabulary less
+// accountActionDisableFileVault: the values the schema description documents
+// (STYLE_GUIDE.md §Enum values and error codes come from the SDK, the deliberate
+// subset). The OneOf validator keeps the full SDK list, so DisableFileVault is
+// refused by disableFileVaultActionValidator, whose message says why, and not by
+// a bare "value must be one of".
+func writableAccountActions() []string {
+	return slices.DeleteFunc(
+		slices.Clone(proclassic.PolicyAccountMaintenanceAccountsAccountItemActionValues()),
+		func(action string) bool { return action == accountActionDisableFileVault },
+	)
+}
+
+// disableFileVaultActionValidator refuses local_accounts[].action =
+// "DisableFileVault" at plan time (issue #599).
+//
+// Jamf Pro strips a DisableFileVault account entry from a policy written through
+// /JSSResource/policies, on create and on update, whatever the username or the
+// sibling entries: the write succeeds and the read-back holds no such account.
+// Only the admin UI stores the action. The provider used to send it and let the
+// read fail the post-apply consistency check, which Terraform reports against the
+// whole local_accounts list as a sensitive attribute, and the new policy was left
+// tainted in state.
+//
+// Refusing the value has one cost. A policy that holds a DisableFileVault entry
+// made in the admin UI hydrates that entry on import, so configuration generated
+// from it does not plan until the entry is removed from the generated file.
+// local_accounts is omit-retains, so leaving it out of the configuration leaves
+// the entry in place.
+type disableFileVaultActionValidator struct{}
+
+// Description returns a plain-text description of the validator.
+func (disableFileVaultActionValidator) Description(context.Context) string {
+	return `local_accounts action "DisableFileVault" is not accepted`
+}
+
+// MarkdownDescription returns the markdown description.
+func (v disableFileVaultActionValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+// ValidateString implements validator.String.
+func (disableFileVaultActionValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() || req.ConfigValue.ValueString() != accountActionDisableFileVault {
+		return
+	}
+	resp.Diagnostics.AddAttributeError(
+		req.Path,
+		"Disable FileVault account action not supported",
+		"Jamf Pro does not keep a Disable FileVault account action written by Terraform. "+
+			"It can be set only in the Jamf Pro admin UI.",
+	)
+}
 
 // diskEncryptionCompanionsValidator checks the disk_encryption block's fields
 // against the action that gives them meaning.

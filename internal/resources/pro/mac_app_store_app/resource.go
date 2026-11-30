@@ -213,7 +213,7 @@ func (r *MacAppResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				Optional:            true,
 				Attributes: map[string]schema.Attribute{
 					"assign_vpp_device_based_licenses": optComputedBool("Assign VPP device-based licenses. Omit to leave the current value untouched; set `true`/`false` to change it."),
-					"vpp_admin_account_id":             optComputedString("VPP admin account ID. `-1` when the app is not VPP-backed. Jamf Pro accepts `-1` only while `assign_vpp_device_based_licenses` is `false`, so set both to stop using volume purchasing. The provider rejects `\"\"` and `0` at plan time. Omit to leave the current value untouched.", commonvalidators.ClearableReferenceID("volume purchasing location")),
+					"vpp_admin_account_id":             optComputedString("VPP admin account ID: the volume purchasing location that holds the app. `-1` when the app is not VPP-backed. Required when `assign_vpp_device_based_licenses` is `true`, and `-1` is accepted only while it is `false`, so set both to stop using volume purchasing. The provider rejects `\"\"` and `0` at plan time. Omit to leave the current value untouched.", commonvalidators.ClearableReferenceID("volume purchasing location")),
 					"total_vpp_licenses":               computedInt64("Total VPP licenses. Returned by Jamf Pro."),
 					"remaining_vpp_licenses":           computedInt64("Remaining VPP licenses. Returned by Jamf Pro."),
 					"used_vpp_licenses":                computedInt64("Used VPP licenses. Returned by Jamf Pro."),
@@ -267,11 +267,16 @@ func (r *MacAppResource) ImportState(ctx context.Context, req resource.ImportSta
 // ("Problem matching limitation user group"). Best-effort: a search transport
 // error or an unconfigured directory downgrades to a warning. No-op on destroy
 // (null plan) and when no scope groups are declared.
+//
+// It also refuses device-based VPP licensing with no volume purchasing location
+// (validateVppDeviceLicenseLocation), which needs the planned value and so
+// cannot be a config validator.
 func (r *MacAppResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Runs ahead of any guard below: an object entering or leaving management
 	// changes what its scope receives, so creates and destroys are reported too.
 	r.reportScopeImpact(ctx, req, resp)
 	r.reportNameCollision(ctx, req, resp)
+	validateVppDeviceLicenseLocation(ctx, req, resp)
 
 	if r.ldapSearcher == nil || req.Plan.Raw.IsNull() {
 		return

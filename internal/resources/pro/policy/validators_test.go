@@ -5,8 +5,10 @@ package policy
 
 import (
 	"context"
+	"slices"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -14,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 	"strings"
 )
 
@@ -344,6 +347,97 @@ func TestCreateAccountRequiresHome_NoAccountsIsFine(t *testing.T) {
 
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("no local accounts must not error: %v", resp.Diagnostics)
+	}
+}
+
+// TestDisableFileVaultActionValidator pins issue #599: Jamf Pro strips a
+// DisableFileVault account entry written outside the admin UI, so the value is
+// refused at plan time on the attribute itself, and every other SDK action, a
+// null and an unknown value pass.
+func TestDisableFileVaultActionValidator(t *testing.T) {
+	t.Parallel()
+	attr := path.Root("local_accounts").AtListIndex(0).AtName("action")
+	cases := map[string]struct {
+		value     types.String
+		wantError bool
+	}{
+		"DisableFileVault is refused": {value: types.StringValue(accountActionDisableFileVault), wantError: true},
+		"null defers":                 {value: types.StringNull()},
+		"unknown defers":              {value: types.StringUnknown()},
+	}
+	for _, action := range writableAccountActions() {
+		cases[action+" passes"] = struct {
+			value     types.String
+			wantError bool
+		}{value: types.StringValue(action)}
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			resp := validator.StringResponse{}
+			disableFileVaultActionValidator{}.ValidateString(context.Background(), validator.StringRequest{Path: attr, ConfigValue: tc.value}, &resp)
+			if got := resp.Diagnostics.HasError(); got != tc.wantError {
+				t.Fatalf("HasError() = %v, want %v (diags: %v)", got, tc.wantError, resp.Diagnostics)
+			}
+			if !tc.wantError {
+				return
+			}
+			d := resp.Diagnostics.Errors()[0]
+			if got := d.Summary(); got != "Disable FileVault account action not supported" {
+				t.Errorf("summary = %q", got)
+			}
+			if !strings.Contains(d.Detail(), "admin UI") {
+				t.Errorf("detail must point at the admin UI, got %q", d.Detail())
+			}
+			withPath, ok := d.(diag.DiagnosticWithPath)
+			if !ok || !withPath.Path().Equal(attr) {
+				t.Errorf("diagnostic must be on %s, got %v", attr, d)
+			}
+		})
+	}
+}
+
+// TestWritableAccountActions pins the documented local_accounts actions to the
+// SDK vocabulary less DisableFileVault, so an SDK release adding an action
+// surfaces in the description without an edit here.
+func TestWritableAccountActions(t *testing.T) {
+	t.Parallel()
+	got := writableAccountActions()
+	all := proclassic.PolicyAccountMaintenanceAccountsAccountItemActionValues()
+	if slices.Contains(got, accountActionDisableFileVault) {
+		t.Errorf("writableAccountActions() = %v, must not hold %q", got, accountActionDisableFileVault)
+	}
+	if len(got) != len(all)-1 {
+		t.Errorf("writableAccountActions() = %v, want every SDK action but one of %v", got, all)
+	}
+	if !slices.Contains(all, accountActionDisableFileVault) {
+		t.Errorf("SDK action list %v no longer carries %q", all, accountActionDisableFileVault)
+	}
+}
+
+// TestPolicyResource_LocalAccountActionRefusesDisableFileVault pins the wiring:
+// the action attribute keeps the SDK OneOf and adds the DisableFileVault refusal.
+func TestPolicyResource_LocalAccountActionRefusesDisableFileVault(t *testing.T) {
+	t.Parallel()
+	r := NewPolicyResource()
+	resp := &resource.SchemaResponse{}
+	r.Schema(context.Background(), resource.SchemaRequest{}, resp)
+	accounts, ok := resp.Schema.Attributes["local_accounts"].(schema.ListNestedAttribute)
+	if !ok {
+		t.Fatal("local_accounts is not a list nested attribute")
+	}
+	action, ok := accounts.NestedObject.Attributes["action"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("local_accounts.action is not a string attribute")
+	}
+	found := false
+	for _, v := range action.Validators {
+		if _, ok := v.(disableFileVaultActionValidator); ok {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("local_accounts.action does not carry disableFileVaultActionValidator")
 	}
 }
 
