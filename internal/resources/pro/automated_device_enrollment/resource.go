@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -41,6 +42,7 @@ var (
 	_ resource.Resource                = &AutomatedDeviceEnrollmentResource{}
 	_ resource.ResourceWithImportState = &AutomatedDeviceEnrollmentResource{}
 	_ resource.ResourceWithIdentity    = &AutomatedDeviceEnrollmentResource{}
+	_ resource.ResourceWithModifyPlan  = &AutomatedDeviceEnrollmentResource{}
 )
 
 const (
@@ -126,28 +128,28 @@ func (r *AutomatedDeviceEnrollmentResource) Schema(ctx context.Context, req reso
 			},
 			"server_token": schema.StringAttribute{
 				MarkdownDescription: "Base64-encoded contents of the `.p7m` server token downloaded from Apple " +
-					"Business Manager / Apple School Manager for this MDM server. `WriteOnly`: the value is " +
-					"sent to Jamf Pro on create and on token-rotating updates, and **never persisted in " +
-					"Terraform state**. Jamf Pro also never returns the token on reads, so the only signal " +
-					"Terraform can use to rotate the stored token is the companion `server_token_wo_version` " +
-					"integer. The provider trims surrounding whitespace and then base64-decodes the supplied " +
-					"string to raw bytes before sending; a decode failure surfaces as a plan-time diagnostic.",
-				Required:  true,
+					"Business Manager or Apple School Manager for this MDM server, for example " +
+					"`filebase64(\"ade.p7m\")`. Required to create the instance and to replace its token. Set " +
+					"it together with `server_token_wo_version`, and omit both to keep the stored token, " +
+					"including after an import. Terraform does not keep the token in state, and Jamf Pro " +
+					"never returns it.",
+				Optional:  true,
 				Sensitive: true,
 				WriteOnly: true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
+					stringvalidator.AlsoRequires(path.MatchRoot("server_token_wo_version")),
 				},
 			},
 			"server_token_wo_version": schema.Int64Attribute{
-				MarkdownDescription: "Rotation trigger for the `WriteOnly` `server_token`. Bump this integer " +
-					"(any change) to force an update that re-sends the current `server_token` to Jamf Pro. " +
-					"Initial create should set `server_token_wo_version = 1`. Required because `server_token` " +
-					"is Required; keeping the companion Required keeps the rotation signal explicit in " +
-					"config. " +
-					"Bumping the value triggers a fresh Apple ADE sync, and the update blocks until " +
-					"Jamf Pro reports the sync as `SUCCESSFUL` (subject to `timeouts.update`, default 5 minutes).",
-				Required: true,
+				MarkdownDescription: "Rotation trigger for `server_token`. Set it with the token, for example to " +
+					"`1`, and change it to upload a new token. Each upload starts a fresh Apple sync, and the " +
+					"apply waits until Jamf Pro reports the sync as `SUCCESSFUL` (subject to `timeouts`, " +
+					"default 5 minutes). Omit both to keep the stored token.",
+				Optional: true,
+				Validators: []validator.Int64{
+					int64validator.AlsoRequires(path.MatchRoot("server_token")),
+				},
 			},
 			"token_file_name": schema.StringAttribute{
 				MarkdownDescription: "Optional file name to send alongside the uploaded token (e.g. " +
@@ -259,6 +261,13 @@ func (r *AutomatedDeviceEnrollmentResource) Configure(ctx context.Context, req r
 		return
 	}
 	r.client = client
+}
+
+// ModifyPlan refuses a create that supplies no server token. The rule needs
+// prior state, which config validation cannot see, so it lives here rather
+// than in a validator. No-op on update and destroy.
+func (r *AutomatedDeviceEnrollmentResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	requireServerTokenOnCreate(ctx, req, resp)
 }
 
 // ImportState handles import by the Jamf Pro ADE instance ID.

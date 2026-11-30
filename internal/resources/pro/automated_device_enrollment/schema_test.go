@@ -55,13 +55,15 @@ func TestAutomatedDeviceEnrollmentResource_Schema(t *testing.T) {
 	}
 
 	tok := s.Attributes["server_token"]
-	if !tok.IsRequired() {
-		t.Errorf("server_token must be required")
+	if tok.IsRequired() || !tok.IsOptional() || !tok.IsWriteOnly() || !tok.IsSensitive() {
+		t.Errorf("server_token must be Optional+Sensitive+WriteOnly, got required=%v optional=%v writeOnly=%v sensitive=%v",
+			tok.IsRequired(), tok.IsOptional(), tok.IsWriteOnly(), tok.IsSensitive())
 	}
 
 	ver := s.Attributes["server_token_wo_version"]
-	if !ver.IsRequired() {
-		t.Errorf("server_token_wo_version must be required")
+	if ver.IsRequired() || !ver.IsOptional() || ver.IsComputed() {
+		t.Errorf("server_token_wo_version must be Optional only, got required=%v optional=%v computed=%v",
+			ver.IsRequired(), ver.IsOptional(), ver.IsComputed())
 	}
 }
 
