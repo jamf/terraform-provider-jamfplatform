@@ -43,7 +43,10 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
@@ -183,6 +186,87 @@ func TestAccResource_ProVPPInvitation(t *testing.T) {
 				// Import hydrates every scope category; apply keeps declared-only, so
 				// verify against this subset-scope config must ignore scope.
 				ImportStateVerifyIgnore: []string{"timeouts", "scope"},
+			},
+		},
+	})
+}
+
+// autoRegisterConfig is a minimal Self Service invitation with no scope.
+// autoRegister is the HCL value for auto_register_managed_users, or "" to
+// leave the attribute out.
+func autoRegisterConfig(locationID, suffix, name, autoRegister string) string {
+	line := ""
+	if autoRegister != "" {
+		line = "auto_register_managed_users = " + autoRegister
+	}
+	return vppLocationFixture(locationID, suffix) + fmt.Sprintf(`
+resource "jamfplatform_pro_vpp_invitation" "test" {
+  name                = %[1]q
+  vpp_account_id      = data.jamfplatform_pro_volume_purchasing_location.vpp.id
+  distribution_method = "Make available in Self Service only"
+  %[2]s
+}
+`, name, line)
+}
+
+// TestAccResource_ProVPPInvitation_AutoRegisterKeptWhenOmitted proves issue
+// #610 on the server. An invitation stored with auto_register_managed_users =
+// false keeps it when the configuration stops declaring the attribute: the plan
+// is empty and Jamf Pro still holds false. An import with a configuration that
+// leaves the attribute out plans false, where the removed schema default
+// planned true. That import plan is not empty, because import reads every scope
+// category and this configuration declares none, so the step asserts the
+// planned value instead of an empty plan.
+func TestAccResource_ProVPPInvitation_AutoRegisterKeptWhenOmitted(t *testing.T) {
+	locationID := requireSharedVPP(t)
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-vpp-autoreg-" + suffix
+	minimal := autoRegisterConfig(locationID, suffix, name, "")
+	c := proclassic.New(testhelpers.NewAcceptanceClient(t))
+	liveAutoRegisterOff := testhelpers.CheckLiveObject(resAddr,
+		func(ctx context.Context, id string) (*proclassic.VppInvitation, error) {
+			return c.GetVPPInvitationByID(ctx, id)
+		},
+		func(inv *proclassic.VppInvitation) error {
+			if inv.General == nil {
+				return fmt.Errorf("general: absent")
+			}
+			return testhelpers.RequireEqual("auto_register_managed_users", false, testhelpers.Deref(inv.General.AutoRegisterManagedUsers))
+		})
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckVPPInvitationDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: autoRegisterConfig(locationID, suffix, name, "false"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resAddr, "auto_register_managed_users", "false"),
+					liveAutoRegisterOff,
+				),
+			},
+			{
+				Config: minimal,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resAddr, "auto_register_managed_users", "false"),
+					liveAutoRegisterOff,
+				),
+			},
+			{
+				Config:             minimal,
+				ResourceName:       resAddr,
+				ImportState:        true,
+				ImportStateKind:    resource.ImportBlockWithID,
+				ExpectNonEmptyPlan: true,
+				ImportPlanChecks: resource.ImportPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue(resAddr, tfjsonpath.New("auto_register_managed_users"), knownvalue.Bool(false)),
+					},
+				},
 			},
 		},
 	})

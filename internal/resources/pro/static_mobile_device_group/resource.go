@@ -51,7 +51,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -158,11 +157,10 @@ func (r *StaticMobileDeviceGroupResource) Schema(ctx context.Context, req resour
 				},
 			},
 			"site_id": schema.StringAttribute{
-				MarkdownDescription: "Jamf Pro site the group belongs to. `-1` means no site, and is the default. A group in a site holds only mobile devices assigned to that same site. An empty value and `0` are refused at plan time.",
+				MarkdownDescription: "Jamf Pro site the group belongs to. `-1` means no site, which a new group gets when this is omitted. Omit to leave the current value untouched; set `-1` to clear the site. A group in a site holds only mobile devices assigned to that same site. An empty value and `0` are refused at plan time.",
 				Optional:            true,
 				Computed:            true,
 				Validators:          []validator.String{commonvalidators.ClearableReferenceID("site")},
-				Default:             stringdefault.StaticString(progroups.NoSiteID),
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},

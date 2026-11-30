@@ -19,7 +19,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -103,11 +102,10 @@ func (r *ClassResource) Schema(ctx context.Context, req resource.SchemaRequest, 
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseNonNullStateForUnknown()},
 			},
 			"site_id": schema.StringAttribute{
-				MarkdownDescription: "**\"Site\"** in the Jamf Pro admin UI. Site ID scoping the class. Use `-1` for \"None\", the default. An empty value and `0` are refused at plan time.",
+				MarkdownDescription: "**\"Site\"** in the Jamf Pro admin UI. Site ID scoping the class. `-1` means \"None\", which a new class gets when this is omitted. Omit to leave the current value untouched; set `-1` to clear the site. An empty value and `0` are refused at plan time.",
 				Optional:            true,
 				Computed:            true,
 				Validators:          []validator.String{commonvalidators.ClearableReferenceID("site")},
-				Default:             stringdefault.StaticString(noSiteID),
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseNonNullStateForUnknown()},
 			},
 			"site_name": schema.StringAttribute{
