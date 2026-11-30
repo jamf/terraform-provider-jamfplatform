@@ -357,6 +357,23 @@ func (s *storedLegacyPayloadIdentifiers) resolve(blockNames []types.String) []ma
 	return resolved
 }
 
+// rawConfigurationObject decodes a raw_component's configuration map into the JSON object
+// collectBlockComponents writes for it, so the read path and the plan-time checks see exactly what
+// the platform was sent. An element Terraform has yet to compute fails the decode.
+func rawConfigurationObject(ctx context.Context, configuration types.Map) (map[string]any, diag.Diagnostics) {
+	configMap := make(map[string]string)
+	diags := configuration.ElementsAs(ctx, &configMap, false)
+	if diags.HasError() {
+		return nil, diags
+	}
+
+	jsonObj := make(map[string]any, len(configMap))
+	for key, value := range configMap {
+		setNestedValue(jsonObj, key, value)
+	}
+	return jsonObj, diags
+}
+
 // setNestedValue sets a value in a nested map structure using underscore notation.
 func setNestedValue(obj map[string]any, key string, value string) {
 	parts := strings.Split(key, "_")

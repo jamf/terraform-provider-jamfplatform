@@ -682,3 +682,291 @@ func TestLegacyPayloadValidator_MCXVariantPayloadTypes(t *testing.T) {
 		}
 	})
 }
+
+// wifiSettings renders the Wi-Fi payload TestAccResource_Blueprint_LegacyPayloads_RedactedCredentials
+// applies, with the three credentials the platform returns redacted set to the given values.
+func wifiSettings(t *testing.T, password, userName, userPassword string) string {
+	t.Helper()
+
+	encoded, err := json.Marshal(map[string]any{
+		"SSID_STR":       "EXAMPLE-CORP",
+		"EncryptionType": "WPA2",
+		"AutoJoin":       true,
+		"Password":       password,
+		"EAPClientConfiguration": map[string]any{
+			"AcceptEAPTypes": []any{25},
+			"UserName":       userName,
+			"UserPassword":   userPassword,
+			"OuterIdentity":  "anonymous",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshalling a Wi-Fi payload: %v", err)
+	}
+	return string(encoded)
+}
+
+// TestLegacyPayloadValidator_RedactedValueIsRefused pins issue #605. The platform returns a Wi-Fi
+// Password, and EAPClientConfiguration's UserName and UserPassword, as a run of asterisks, so an
+// imported blueprint and configuration generated from it carry the asterisks. restoreRedactedValues
+// then restores the authored asterisks onto the wire ones and the plan settles, and the next write
+// stores them as the credential. Each redacted value must be its own error on the payload's
+// settings, naming the payload type and the setting's path, and nothing else may fire for a payload
+// that is otherwise clean.
+func TestLegacyPayloadValidator_RedactedValueIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const redacted = "**********"
+	const payloadType = "com.apple.wifi.managed"
+
+	diags := validateBlockLegacyPayloads(t, legacyPayloadListValue(t, [2]string{payloadType, wifiSettings(t, redacted, redacted, redacted)}))
+
+	if len(diags.Warnings()) != 0 {
+		t.Errorf("the finding must be an error, not a warning: %v", diags.Warnings())
+	}
+	errs := diags.Errors()
+	if len(errs) != 3 {
+		t.Fatalf("expected 3 errors, one per redacted value, got %v", errs)
+	}
+
+	wantPath := legacyPayloadsListPath().AtListIndex(0).AtName("settings")
+	for i, setting := range []string{"EAPClientConfiguration.UserName", "EAPClientConfiguration.UserPassword", "Password"} {
+		reported := errs[i]
+		if reported.Summary() != redactedValueSummary {
+			t.Errorf("error %d summary = %q, want %q", i, reported.Summary(), redactedValueSummary)
+		}
+		if !strings.HasPrefix(reported.Detail(), setting+" in this "+payloadType+" payload") {
+			t.Errorf("error %d does not name %s in %s: %s", i, setting, payloadType, reported.Detail())
+		}
+		if !strings.Contains(reported.Detail(), "Replace them with the real value") {
+			t.Errorf("error %d does not tell the operator to replace the value: %s", i, reported.Detail())
+		}
+		withPath, ok := reported.(diag.DiagnosticWithPath)
+		if !ok {
+			t.Fatalf("error %d is not an attribute error carrying a path: %T", i, reported)
+		}
+		if !withPath.Path().Equal(wantPath) {
+			t.Errorf("error %d path = %s, want %s", i, withPath.Path(), wantPath)
+		}
+	}
+}
+
+// TestLegacyPayloadValidator_RealCredentialPasses is the other half of issue #605: the check must
+// not reject the configuration the error tells an operator to write, nor a short run of asterisks
+// isRedacted does not trust as the placeholder.
+func TestLegacyPayloadValidator_RealCredentialPasses(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		password string
+	}{
+		{name: "a real credential", password: "not-a-real-psk-abc123"},
+		{name: "three asterisks", password: "***"},
+		{name: "asterisks around text", password: "**psk**"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			settings := wifiSettings(t, tc.password, "svc-wifi", "not-a-real-password-abc123")
+			if diags := validateBlockLegacyPayloads(t, legacyPayloadListValue(t, [2]string{"com.apple.wifi.managed", settings})); len(diags) != 0 {
+				t.Errorf("a payload with no redacted value produced diagnostics: %v", diags)
+			}
+		})
+	}
+}
+
+// TestRedactedSettingPaths pins the paths a redaction finding names. They are spelled the way
+// appleprofiles.Problem.Path and discardedSettingsPaths spell them, so an operator reads one
+// notation across every legacy payload diagnostic, and they come back in key order so that the
+// diagnostics are stable across plans.
+func TestRedactedSettingPaths(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		settings string
+		want     []string
+	}{
+		{name: "top level", settings: `{"Password":"**********","SSID_STR":"X"}`, want: []string{"Password"}},
+		{name: "nested", settings: `{"EAPClientConfiguration":{"UserPassword":"****"}}`, want: []string{"EAPClientConfiguration.UserPassword"}},
+		{name: "array entry", settings: `{"Accounts":[{"Password":"x"},{"Password":"**********"}]}`, want: []string{"Accounts[1].Password"}},
+		{name: "array of strings", settings: `{"Secrets":["a","**********"]}`, want: []string{"Secrets[1]"}},
+		{name: "key order", settings: `{"b":"****","a":"****"}`, want: []string{"a", "b"}},
+		{name: "nothing redacted", settings: `{"Password":"***","Count":4,"Flag":true,"Empty":null}`, want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(tc.settings), &settings); err != nil {
+				t.Fatalf("decoding settings: %v", err)
+			}
+			if got := redactedSettingPaths(settings, ""); !slices.Equal(got, tc.want) {
+				t.Errorf("redactedSettingPaths = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// rawComponentElementType is the object type of one raw_component element.
+func rawComponentElementType() types.ObjectType {
+	return types.ObjectType{AttrTypes: map[string]attr.Type{
+		"identifier":    types.StringType,
+		"configuration": types.MapType{ElemType: types.StringType},
+	}}
+}
+
+// rawComponentSetValue builds a block's raw_component set, so a test can drive ValidateSet the way
+// the framework does.
+func rawComponentSetValue(t *testing.T, components ...ComponentModel) types.Set {
+	t.Helper()
+
+	set, diags := types.SetValueFrom(context.Background(), rawComponentElementType(), components)
+	if diags.HasError() {
+		t.Fatalf("building the raw_component set: %v", diags)
+	}
+	return set
+}
+
+// rawLegacyProfile returns a raw_component holding a legacy configuration profile whose
+// payloadContent is the given payloads, each a payload type and its settings JSON, written the way
+// an author spells one with jsonencode.
+func rawLegacyProfile(t *testing.T, payloads ...[2]string) ComponentModel {
+	t.Helper()
+
+	content := make([]any, 0, len(payloads))
+	for _, payload := range payloads {
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(payload[1]), &settings); err != nil {
+			t.Fatalf("decoding settings: %v", err)
+		}
+		settings["payloadType"] = payload[0]
+		content = append(content, settings)
+	}
+	encoded, err := json.Marshal(content)
+	if err != nil {
+		t.Fatalf("encoding payloadContent: %v", err)
+	}
+	return ComponentModel{
+		Identifier: types.StringValue(legacyConfigProfileIdentifier),
+		Configuration: types.MapValueMust(types.StringType, map[string]attr.Value{
+			"payloadDisplayName": types.StringValue("Wi-Fi"),
+			"payloadContent":     types.StringValue(string(encoded)),
+		}),
+	}
+}
+
+// rawComponentsSetPath is the path the raw_component validator tests run under.
+func rawComponentsSetPath() path.Path {
+	return path.Root("component_blocks").AtListIndex(0).AtName("raw_component")
+}
+
+// validateRawComponents runs the raw_component validator over a value and returns its diagnostics.
+func validateRawComponents(set types.Set) diag.Diagnostics {
+	var resp validator.SetResponse
+	rawComponentRedactionValidator{}.ValidateSet(
+		context.Background(),
+		validator.SetRequest{Path: rawComponentsSetPath(), ConfigValue: set},
+		&resp,
+	)
+	return resp.Diagnostics
+}
+
+// TestRawComponentValidator_RedactedLegacyProfileValueIsRefused pins issue #605 for a legacy
+// configuration profile authored as a raw_component, the escape hatch from legacy_payloads. Jamf
+// redacts its credentials the same way, and mapStepComponents restores an authored placeholder onto
+// the wire one, so a placeholder carried across from an imported blueprint must be refused here as
+// it is in legacy_payloads. Each finding reuses that wording and names the payload's position in
+// payloadContent, because the protocol cannot point Terraform at a value inside a set element.
+func TestRawComponentValidator_RedactedLegacyProfileValueIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const redacted = "**********"
+	const payloadType = "com.apple.wifi.managed"
+
+	set := rawComponentSetValue(t, rawLegacyProfile(t,
+		[2]string{payloadType, wifiSettings(t, "not-a-real-psk-abc123", "svc-wifi", "not-a-real-password-abc123")},
+		[2]string{payloadType, wifiSettings(t, redacted, redacted, redacted)},
+	))
+	diags := validateRawComponents(set)
+
+	if len(diags.Warnings()) != 0 {
+		t.Errorf("the finding must be an error, not a warning: %v", diags.Warnings())
+	}
+	errs := diags.Errors()
+	if len(errs) != 3 {
+		t.Fatalf("expected 3 errors, one per redacted value in the second payload, got %v", errs)
+	}
+
+	wantPath := rawComponentsSetPath().AtSetValue(set.Elements()[0]).AtName("configuration")
+	for i, setting := range []string{"EAPClientConfiguration.UserName", "EAPClientConfiguration.UserPassword", "Password"} {
+		reported := errs[i]
+		if reported.Summary() != redactedValueSummary {
+			t.Errorf("error %d summary = %q, want %q", i, reported.Summary(), redactedValueSummary)
+		}
+		if want := "payloadContent[1]." + setting + " in this " + payloadType + " payload"; !strings.HasPrefix(reported.Detail(), want) {
+			t.Errorf("error %d does not start %q: %s", i, want, reported.Detail())
+		}
+		withPath, ok := reported.(diag.DiagnosticWithPath)
+		if !ok {
+			t.Fatalf("error %d is not an attribute error carrying a path: %T", i, reported)
+		}
+		if !withPath.Path().Equal(wantPath) {
+			t.Errorf("error %d path = %s, want %s", i, withPath.Path(), wantPath)
+		}
+	}
+}
+
+// TestRawComponentValidator_LeavesOtherConfigurationsAlone is the other half: a real credential
+// passes, only the legacy profile is checked because it is the only component found redacted, and a
+// configuration Terraform has yet to compute is left for the second validation pass.
+func TestRawComponentValidator_LeavesOtherConfigurationsAlone(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name      string
+		component ComponentModel
+	}{
+		{
+			name:      "a real credential",
+			component: rawLegacyProfile(t, [2]string{"com.apple.wifi.managed", wifiSettings(t, "not-a-real-psk-abc123", "svc-wifi", "not-a-real-password-abc123")}),
+		},
+		{
+			name: "another component",
+			component: ComponentModel{
+				Identifier:    types.StringValue("com.example.component"),
+				Configuration: types.MapValueMust(types.StringType, map[string]attr.Value{"secret": types.StringValue("**********")}),
+			},
+		},
+		{
+			name: "unknown configuration",
+			component: ComponentModel{
+				Identifier:    types.StringValue(legacyConfigProfileIdentifier),
+				Configuration: types.MapUnknown(types.StringType),
+			},
+		},
+		{
+			name: "unknown payloadContent",
+			component: ComponentModel{
+				Identifier:    types.StringValue(legacyConfigProfileIdentifier),
+				Configuration: types.MapValueMust(types.StringType, map[string]attr.Value{"payloadContent": types.StringUnknown()}),
+			},
+		},
+		{
+			name: "unknown identifier",
+			component: ComponentModel{
+				Identifier:    types.StringUnknown(),
+				Configuration: rawLegacyProfile(t, [2]string{"com.apple.wifi.managed", wifiSettings(t, "**********", "svc-wifi", "x")}).Configuration,
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			if diags := validateRawComponents(rawComponentSetValue(t, tc.component)); len(diags) != 0 {
+				t.Errorf("expected no diagnostics, got %v", diags)
+			}
+		})
+	}
+}
