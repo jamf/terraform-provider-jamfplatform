@@ -14,6 +14,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 func TestSmtpServerResource_Metadata(t *testing.T) {
@@ -169,4 +171,15 @@ func assertEmptyValueAccepted(t *testing.T, block schema.SingleNestedAttribute, 
 			t.Errorf("%s.%s must accept an empty string, got: %v", blockName, name, resp.Diagnostics.Errors())
 		}
 	}
+}
+
+// TestConnectionTimeoutOmittedKeepsStoredValue pins the omit-keeps contract
+// (the issue #610 class) on connection_settings.connection_timeout. Adopting the
+// singleton without an import, or adding the block, sets 30 as the removed
+// schema Default did; an update or an import that omits it keeps the stored
+// value.
+func TestConnectionTimeoutOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewSmtpServerResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.Int64Creates(t, resp.Schema, path.Root("connection_settings").AtName("connection_timeout"), 90, defaultConnectionTimeout)
 }

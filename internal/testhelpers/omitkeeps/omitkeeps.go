@@ -15,6 +15,12 @@
 // non-null twin) never get a say, because the Default fills the plan before
 // they run.
 //
+// String and Bool check an attribute whose create value comes from the input
+// builder or Jamf Pro. BoolCreates, StringCreates and Int64Creates check the
+// other shape, planmodifiers.CreateOnlyDefault*, where a new object gets the
+// fixed value the Default used to send; they also take a path into
+// single-nested blocks.
+//
 // It is a package of its own rather than part of testhelpers because
 // testhelpers imports the provider under the acceptance tag, which would make
 // every in-package unit test that uses it an import cycle.

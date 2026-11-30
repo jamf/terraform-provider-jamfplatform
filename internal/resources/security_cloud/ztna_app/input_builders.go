@@ -194,9 +194,10 @@ func groupOverridesFromPlan(ctx context.Context, plan ZtnaAppResourceModel) ([]s
 //
 // Each card maps to a whole wire sub-object whose members are non-pointer, so a
 // declared card must supply all of its values. That is why the leaf attributes are
-// Optional+Computed with defaults matching the server's own rather than
-// Optional-only: it keeps every leaf known at plan time, so a card can never be
-// sent half-filled with an empty risk level the enum would refuse.
+// Optional+Computed, planned with the server's own defaults for a new card and the
+// stored value for an existing one, rather than Optional-only: it keeps every leaf
+// known at plan time, so a card can never be sent half-filled with an empty risk
+// level the enum would refuse.
 func securityToWire(security *SecurityModel) *securitycloud.AppSecurity {
 	if security == nil {
 		return nil

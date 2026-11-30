@@ -132,6 +132,7 @@ Pick the shape from where the value comes from:
 | Field | Shape |
 |---|---|
 | Optional, and the server fills it in when omitted | `Optional + Computed` with `UseStateForUnknown` (inside a nested list, set or optional block, see [rule 1a](#rule-1a-nested-list-elements-and-optional-blocks)) |
+| Optional, and a new object must be sent a fixed value when omitted | `Optional + Computed` with `planmodifiers.CreateOnlyDefault*`, never a schema `Default`; see [§No schema `Default`](#no-schema-default-on-a-user-settable-attribute-of-an-importable-resource) |
 | Read-only server identity that depends on nothing the user sets (`id`, `uuid`, created date) | `Computed` with `UseStateForUnknown` |
 | Read-only, derived from a mutable sibling (`category_name` from `category_id`, `site_name` from `site_id`) | Plain `Computed`, **no** `UseStateForUnknown` |
 | Read-only, looked up by the server from a sibling this resource sends (`self_service_icon.uri` and `.filename` from `id`) | `Computed` with `planmodifiers.MirrorOfString` |
@@ -248,6 +249,37 @@ Use `helpers.ReconcileOptionalStringPointer(s.X, state.X)` for every Optional an
 Some Classic endpoints return a field as `<elem></elem>` on read even after a successful write of a non-empty value. It is observed on configuration-profile self-service blocks: `self_service_description`, `notification_subject`, `notification_message`, `authorization_password`. `ReconcileOptionalStringPointer` treats the empty echo as "not set" and collapses state to null, and a plan that held a non-empty string then fails the consistency check.
 
 When the attribute shares a block with a `Sensitive` sibling, Terraform masks the error path to the parent block (`.self_service: inconsistent values for sensitive attribute`), which points at the wrong attribute. So the default is: any user-authored string under a block that carries a Sensitive sibling uses `PreserveStringWhenWireEmpty`, not `ReconcileOptionalStringPointer`. Cover it with a unit test that feeds a non-empty configured value and an empty wire echo.
+
+### No schema `Default` on a user-settable attribute of an importable resource
+
+A `Default` plans its value whenever the configuration omits the attribute, on update as well as on create. Import an object whose stored value differs, leave the attribute out of the configuration, and the first apply overwrites it (issue #610). No plan modifier can stop it: the framework applies the `Default` before any modifier runs.
+
+Use `planmodifiers.CreateOnlyDefaultBool` / `String` / `Int64` on an `Optional + Computed` attribute instead:
+
+- With no prior state (create, and the re-plan of a replacement), and for a leaf of a single-nested block that is new in the plan, it plans the fixed value. The create body is what the `Default` sent, so nothing about the server's own default has to be probed.
+- Otherwise it carries the stored value, as `UseStateForUnknown` does. A null prior stays Unknown.
+- A configured value, known or unknown, is left alone.
+
+```go
+"shared": schema.BoolAttribute{
+    MarkdownDescription: "Whether the printer is shared. A new printer gets `false` when this is omitted. Omit to leave the current value untouched.",
+    Optional:            true,
+    Computed:            true,
+    PlanModifiers:       []planmodifier.Bool{planmodifiers.CreateOnlyDefaultBool(false)},
+},
+```
+
+- **Order.** Put it before `RequiresReplace`, so an import that omits the attribute plans no replacement.
+- **Discriminator-gated flags.** A flag that applies under one discriminator value, and that Jamf Pro forces under every other, also needs `planmodifiers.BoolWhenSiblingLeaves` after the carry modifier. Carrying a disabled SCRIPT extension attribute's `enabled = false` into a change to a text field fails the apply, because Jamf Pro forces `true`. Reference: `enabled` and `allow_multiple_values` in `internal/resources/pro/computer_extension_attribute/`.
+- **Tests.** `omitkeeps.BoolCreates` / `StringCreates` / `Int64Creates` (`internal/testhelpers/omitkeeps`) in `schema_test.go`. `TestNoSchemaDefaultOnImportableResources` in `internal/conformance/` fails on a `Default` on any `Optional` attribute of a resource that implements `ImportState`, at any depth.
+
+The conformance test's exemption list names each remaining `Default` with its reason. There are three shapes:
+
+- A leaf inside a list or set element. Declaring the element is owning every value in it, and the element's prior value cannot be looked up to carry.
+- A value a plan-time validator pairs with a sibling, so that the `Default` is the only value an omission can mean (`ibeacon.include_any_*_value`, `jamf_connect.auto_deployment_type`).
+- A value with nothing stored to overwrite: an instruction for the next apply (`ai_governance_policy.publish`) or an enum with one accepted value.
+
+See also [§Attribute defaults do not work inside `SetNestedAttribute`](#attribute-defaults-do-not-work-inside-setnestedattribute).
 
 ### `SingleNestedAttribute` blocks: Optional-only when the model uses typed-pointer
 

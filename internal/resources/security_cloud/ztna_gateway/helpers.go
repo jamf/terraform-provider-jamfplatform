@@ -446,9 +446,11 @@ func waitForGatewayState(ctx context.Context, read gatewayReader, id string, wan
 // reachable in both cases; in effect it waits for the status to leave PENDING.
 //
 // An unknown `enabled` waits for nothing, having no target to aim at. A null one is
-// treated as enabled, matching the schema default — that default is what stops a null
-// ever arriving here, and TestGatewayWaitTarget_DependsOnTheEnabledDefault fails if it
-// is removed or flipped, because the two have to agree.
+// treated as enabled, matching what a new gateway gets: the plan modifier on `enabled`
+// plans true for an omitted value on create and the stored value on update, which is
+// what stops a null ever arriving here, and
+// TestGatewayWaitTarget_DependsOnTheEnabledDefault fails if that value is removed or
+// flipped, because the two have to agree.
 func gatewayWaitTarget(plan *GatewayResourceModel, op gatewayWaitOperation) (want []string, wait bool) { //nolint:revive // named results document the pair
 	if plan.Enabled.IsUnknown() {
 		return nil, false

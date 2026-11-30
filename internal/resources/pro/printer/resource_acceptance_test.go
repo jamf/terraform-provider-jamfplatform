@@ -17,7 +17,10 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
+	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
@@ -411,6 +414,90 @@ func TestAccResource_ProPrinter_PPDPathWhitespaceKept(t *testing.T) {
 		Steps: []resource.TestStep{
 			{Config: cfg, Check: resource.TestCheckResourceAttr("jamfplatform_pro_printer.test", "ppd_path", path)},
 			{Config: cfg, PlanOnly: true},
+		},
+	})
+}
+
+// TestAccResource_ProPrinter_FlagsKeptWhenOmitted is the split-ownership proof for
+// the issue #610 class on shared and make_default. A printer created without them
+// gets false for both. The admin UI then turns both on, and an apply that changes
+// only notes, with the flags still left out of the configuration, must keep them on
+// in state and in Jamf Pro: the removed schema Default planned false and switched
+// them off. An import whose configuration leaves them out plans no change.
+func TestAccResource_ProPrinter_FlagsKeptWhenOmitted(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	name := "tf-acc-printer-flags-" + testhelpers.RunSuffix()
+	c := proclassic.New(testhelpers.NewAcceptanceClient(t))
+	config := func(notes string) string {
+		return fmt.Sprintf(`
+			resource "jamfplatform_pro_printer" "test" {
+				name  = %q
+				uri   = "ipp://10.1.20.120/"
+				notes = %q
+			}
+		`, name, notes)
+	}
+	var printerID string
+	captureID := func(s *terraform.State) error {
+		printerID = s.RootModule().Resources[printerResourceAddr].Primary.ID
+		return nil
+	}
+	turnFlagsOnOutOfBand := func() {
+		ctx := context.Background()
+		p, err := c.GetPrinterByID(ctx, printerID)
+		if err != nil {
+			t.Fatalf("out-of-band GET: %v", err)
+		}
+		p.Shared = new(true)
+		p.MakeDefault = new(true)
+		if err := c.UpdatePrinterByID(ctx, printerID, p); err != nil {
+			t.Fatalf("out-of-band PUT: %v", err)
+		}
+	}
+	liveFlags := func(want bool) resource.TestCheckFunc {
+		return printerLive(t, func(p *proclassic.Printer) error {
+			if err := testhelpers.RequireEqual("shared", want, testhelpers.Deref(p.Shared)); err != nil {
+				return err
+			}
+			return testhelpers.RequireEqual("make_default", want, testhelpers.Deref(p.MakeDefault))
+		})
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckPrinterDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config("created"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					captureID,
+					resource.TestCheckResourceAttr(printerResourceAddr, "shared", "false"),
+					resource.TestCheckResourceAttr(printerResourceAddr, "make_default", "false"),
+					liveFlags(false),
+				),
+			},
+			{
+				PreConfig: turnFlagsOnOutOfBand,
+				Config:    config("updated"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(printerResourceAddr, "notes", "updated"),
+					resource.TestCheckResourceAttr(printerResourceAddr, "shared", "true"),
+					resource.TestCheckResourceAttr(printerResourceAddr, "make_default", "true"),
+					liveFlags(true),
+				),
+			},
+			{
+				Config:          config("updated"),
+				ResourceName:    printerResourceAddr,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+				ImportPlanChecks: resource.ImportPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue(printerResourceAddr, tfjsonpath.New("shared"), knownvalue.Bool(true)),
+						plancheck.ExpectKnownValue(printerResourceAddr, tfjsonpath.New("make_default"), knownvalue.Bool(true)),
+					},
+				},
+			},
 		},
 	})
 }

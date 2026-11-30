@@ -231,9 +231,9 @@ Optional:
 
 Optional:
 
-- `deny_at_risk_level` (String) **"Deny access to devices starting at the following risk level"** in the Jamf Security Cloud admin UI: `Low`, `Medium`, `High`. Defaults to `High`, matching Jamf Security Cloud's own default. Jamf Security Cloud keeps this value even while the requirement is not enforced.
-- `device_push_notifications` (Boolean) **"Device push notifications"** in the Jamf Security Cloud admin UI: whether the user is told when access is denied by this requirement. Defaults to `true`, matching Jamf Security Cloud's own default.
-- `enabled` (Boolean) Whether this requirement is enforced. Defaults to `false`, matching Jamf Security Cloud's own default for a new application.
+- `deny_at_risk_level` (String) **"Deny access to devices starting at the following risk level"** in the Jamf Security Cloud admin UI: `Low`, `Medium`, `High`. A newly declared block gets `High` when this is omitted, matching Jamf Security Cloud's own default. Omit to leave the current value untouched. Jamf Security Cloud keeps this value even while the requirement is not enforced.
+- `device_push_notifications` (Boolean) **"Device push notifications"** in the Jamf Security Cloud admin UI: whether the user is told when access is denied by this requirement. A newly declared block gets `true` when this is omitted, matching Jamf Security Cloud's own default. Omit to leave the current value untouched.
+- `enabled` (Boolean) Whether this requirement is enforced. A newly declared block gets `false` when this is omitted, matching Jamf Security Cloud's own default for a new application. Omit to leave the current value untouched.
 
 
 <a id="nestedatt--security--jamf_trust"></a>
@@ -241,8 +241,8 @@ Optional:
 
 Optional:
 
-- `device_push_notifications` (Boolean) **"Device push notifications"** in the Jamf Security Cloud admin UI: whether the user is told when access is denied by this requirement. Defaults to `true`, matching Jamf Security Cloud's own default.
-- `enabled` (Boolean) Whether this requirement is enforced. Defaults to `false`, matching Jamf Security Cloud's own default for a new application.
+- `device_push_notifications` (Boolean) **"Device push notifications"** in the Jamf Security Cloud admin UI: whether the user is told when access is denied by this requirement. A newly declared block gets `true` when this is omitted, matching Jamf Security Cloud's own default. Omit to leave the current value untouched.
+- `enabled` (Boolean) Whether this requirement is enforced. A newly declared block gets `false` when this is omitted, matching Jamf Security Cloud's own default for a new application. Omit to leave the current value untouched.
 
 
 <a id="nestedatt--security--managed_device"></a>
@@ -250,8 +250,8 @@ Optional:
 
 Optional:
 
-- `device_push_notifications` (Boolean) **"Device push notifications"** in the Jamf Security Cloud admin UI: whether the user is told when access is denied by this requirement. Defaults to `true`, matching Jamf Security Cloud's own default.
-- `enabled` (Boolean) Whether this requirement is enforced. Defaults to `false`, matching Jamf Security Cloud's own default for a new application.
+- `device_push_notifications` (Boolean) **"Device push notifications"** in the Jamf Security Cloud admin UI: whether the user is told when access is denied by this requirement. A newly declared block gets `true` when this is omitted, matching Jamf Security Cloud's own default. Omit to leave the current value untouched.
+- `enabled` (Boolean) Whether this requirement is enforced. A newly declared block gets `false` when this is omitted, matching Jamf Security Cloud's own default for a new application. Omit to leave the current value untouched.
 
 
 

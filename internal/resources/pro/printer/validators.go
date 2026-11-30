@@ -34,10 +34,12 @@ import (
 //     the server flips `use_generic` back to true and falls back to the
 //     bundled PPD — `ppd` and `ppd_contents` alone are not sufficient.
 //
-// `use_generic` is Optional+Computed with Default(true); the validator runs
-// against the user's config so an omitted attribute reads as null (the
-// schema Default has not been applied yet) and is treated as the implicit
-// `true`.
+// The validator runs against the user's config, where an omitted
+// `use_generic` reads as null, and treats it as `true`: the value a new
+// printer gets. On an existing printer an omitted `use_generic` keeps its
+// stored value (planmodifiers.CreateOnlyDefaultBool), so a custom-PPD printer
+// configured without the trio stays custom, and declaring any of the trio
+// requires an explicit `use_generic = false`.
 //
 // Mirrors `ibeacon`'s includeAnyMajorMinorConfigValidator — see
 // STYLE_GUIDE §Cross-field validation for why a custom validator is needed
