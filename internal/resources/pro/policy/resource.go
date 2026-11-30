@@ -382,10 +382,11 @@ func (r *PolicyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"action": schema.StringAttribute{
-							MarkdownDescription: "Account action. Required. Valid values: `Create`, `Reset`, `Delete`, `DisableFileVault`. The admin UI labels the last action \"Disable FileVault\"; supply `DisableFileVault` here, with no trailing `2`. Jamf Pro silently strips `DisableFileVault` account entries on both create and update: they do not round-trip, and the policy reports no such account afterwards. That holds regardless of whether the username exists, which sibling accounts are present, or what extra fields are sent. Only the Jamf Pro web UI can persist this action. Avoid `DisableFileVault` in Terraform-managed policies; it produces a perpetual diff.",
+							MarkdownDescription: "Account action. Required. Valid values: " + markdownValueList(writableAccountActions()) + ". `DisableFileVault` is not accepted: Jamf Pro does not keep a Disable FileVault account action written by Terraform, and it can be set only in the Jamf Pro admin UI.",
 							Required:            true,
 							Validators: []validator.String{
 								stringvalidator.OneOf(proclassic.PolicyAccountMaintenanceAccountsAccountItemActionValues()...),
+								disableFileVaultActionValidator{},
 							},
 						},
 						"username": schema.StringAttribute{

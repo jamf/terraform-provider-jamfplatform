@@ -48,3 +48,38 @@ resource "jamfplatform_pro_mac_app_store_app" "test" {
 		Steps:                    steps,
 	})
 }
+
+// TestAccResource_ProMacApp_VPPDeviceLicensesNeedLocation proves
+// assign_vpp_device_based_licenses = true is refused at plan time on a create
+// that names no volume purchasing location, or names "-1" (#609). Jamf Pro
+// answers `409 Invalid VPP Account id` to the first and a 409 to the second.
+// Each step fails before any request is sent, so none creates an object.
+func TestAccResource_ProMacApp_VPPDeviceLicensesNeedLocation(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	name := "tf-acc-macapp-vpplic-" + testhelpers.RunSuffix()
+
+	config := func(vpp string) string {
+		return fmt.Sprintf(`
+resource "jamfplatform_pro_mac_app_store_app" "test" {
+  general = {
+    name            = %q
+    version         = "1.0"
+    bundle_id       = "com.example.tfacc.macapp"
+    url             = "https://apps.apple.com/app/id000000001"
+    deployment_type = "Make Available in Self Service"
+  }
+  scope = { all_computers = true }
+  vpp   = %s
+}
+`, name, vpp)
+	}
+
+	want := regexp.MustCompile(`Volume\s+purchasing\s+location\s+required`)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config(`{ assign_vpp_device_based_licenses = true }`), PlanOnly: true, ExpectError: want},
+			{Config: config(`{ assign_vpp_device_based_licenses = true, vpp_admin_account_id = "-1" }`), PlanOnly: true, ExpectError: want},
+		},
+	})
+}
