@@ -1287,7 +1287,9 @@ func TestAccResource_Blueprint_LegacyPayloads_RedactedCredentials(t *testing.T) 
 // configuration profile authored as a raw_component (issue #605). Jamf redacts its credentials
 // exactly as it does for legacy_payloads, so without restoring the authored value step 1 fails with
 // an inconsistent result and leaves the blueprint tainted, which is what a live run before the fix
-// produced on 2026-11-30. The last step pins the plan-time refusal of the asterisks.
+// produced on 2026-11-30. The penultimate step pins the plan-time refusal of the asterisks; the last
+// one returns to a valid configuration, because the post-test destroy plans with the last step's
+// configuration and the refusal would block it.
 //
 // The payload authors the metadata Jamf stamps onto every payload (payloadIdentifier, payloadUUID,
 // payloadDisplayName, payloadOrganization, payloadVersion) with the values Jamf keeps, because a
@@ -1377,6 +1379,10 @@ func TestAccResource_Blueprint_RawLegacyProfile_RedactedCredentials(t *testing.T
 				Config:      config("TF-ACC-RAW-REDACTED-2", "**********"),
 				ExpectError: regexp.MustCompile(`holds a redacted value`),
 				PlanOnly:    true,
+			},
+			{
+				Config:   config("TF-ACC-RAW-REDACTED-2", "not-a-real-psk-abc123"),
+				PlanOnly: true,
 			},
 		},
 	})
