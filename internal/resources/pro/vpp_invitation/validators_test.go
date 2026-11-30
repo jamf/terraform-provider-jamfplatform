@@ -5,6 +5,7 @@ package vpp_invitation
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -111,5 +112,29 @@ func TestEmailValidator_DefersOnUnknownFields(t *testing.T) {
 	emailModeRequiresFieldsValidator{}.ValidateResource(context.Background(), resource.ValidateConfigRequest{Config: cfg}, resp)
 	if errs := len(resp.Diagnostics.Errors()); errs != 0 {
 		t.Errorf("validator must defer when required email fields are unknown, got %d errors: %v", errs, resp.Diagnostics)
+	}
+}
+
+// TestEmailValidator_UnknownScopeStillChecksTheEmailFields pins that a wholly
+// unknown scope, such as one taken from another resource's attribute, neither
+// fails validation nor hides the missing email fields, which are known.
+func TestEmailValidator_UnknownScopeStillChecksTheEmailFields(t *testing.T) {
+	cfg := buildConfig(t, VPPInvitationResourceModel{
+		DistributionMethod: types.StringValue(distributionMethodSendEmails),
+	})
+	objType := cfg.Raw.Type().(tftypes.Object)
+	vals := map[string]tftypes.Value{}
+	if err := cfg.Raw.As(&vals); err != nil {
+		t.Fatalf("reading config: %v", err)
+	}
+	copied := map[string]tftypes.Value{}
+	maps.Copy(copied, vals)
+	copied["scope"] = tftypes.NewValue(objType.AttributeTypes["scope"], tftypes.UnknownValue)
+	cfg.Raw = tftypes.NewValue(objType, copied)
+
+	resp := &resource.ValidateConfigResponse{}
+	emailModeRequiresFieldsValidator{}.ValidateResource(context.Background(), resource.ValidateConfigRequest{Config: cfg}, resp)
+	if errs := len(resp.Diagnostics.Errors()); errs != 4 || len(resp.Diagnostics) != 4 {
+		t.Errorf("expected the 4 missing-field errors and nothing else, got %v", resp.Diagnostics)
 	}
 }
