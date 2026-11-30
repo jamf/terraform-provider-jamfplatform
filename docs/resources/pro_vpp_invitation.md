@@ -100,7 +100,7 @@ output "vpp_invitation_usages" {
 
 ### Optional
 
-- `auto_register_managed_users` (Boolean) Automatically register users who have Managed Apple IDs with volume purchasing. Defaults to `true`.
+- `auto_register_managed_users` (Boolean) Automatically register users who have Managed Apple IDs with volume purchasing. Omit to leave the current value untouched; set `true`/`false` to change it. A new invitation that omits it gets `true` on a location with automatic registration enabled.
 
 Requires the referenced VPP location to have automatic registration enabled (`auto_register_managed_users = true` on `jamfplatform_pro_volume_purchasing_location`); otherwise Jamf Pro rejects `true` with "not enabled on Vpp Location". Set to `false` for locations without it.
 - `message` (String) Body of the invitation email. Use `%@` where the registration URL should be inserted. Required (and only used) when `distribution_method` is `Send emails`.

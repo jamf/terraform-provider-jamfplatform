@@ -10,9 +10,15 @@ import (
 )
 
 // NoSiteID is the sentinel Jamf Pro stores and returns for a group that belongs
-// to no site. It is the schema default for site_id, so an operator who says
-// nothing about sites gets the same group they would from
+// to no site. A create that omits site_id sends it (SiteIDForWrite), so an
+// operator who says nothing about sites gets the same group they would from
 // jamfplatform_device_group.
+//
+// It is deliberately not a schema Default. A Default plans its value whenever
+// the configuration omits site_id, on update too, so importing a group that
+// belongs to a site with a configuration that leaves site_id out would plan a
+// move to no site (the issue #610 class). site_id is Optional+Computed with
+// UseStateForUnknown instead: omitted on update, it carries the stored site.
 const NoSiteID = "-1"
 
 // SiteIDForWrite returns the site id to put on a write, always non-nil.
@@ -21,11 +27,13 @@ const NoSiteID = "-1"
 // reasons, and either alone would be enough: a computer write that omits it
 // CLEARS the group's site, because the endpoints full-replace their scalars; and
 // a mobile write that omits it is refused outright with 403 INVALID_PRIVILEGE.
-// So there is no "leave the site alone" body to send, and the plan value —
-// defaulted to NoSiteID — is the whole truth about the group's site.
+// So there is no "leave the site alone" body to send, and the plan value is the
+// whole truth about the group's site. On update an omitted site_id already
+// holds the stored value, carried by UseStateForUnknown.
 //
 // An Unknown or Null plan value collapses to NoSiteID rather than to the empty
-// string, which Jamf Pro does not accept as a site reference.
+// string, which Jamf Pro does not accept as a site reference. Unknown is the
+// create that omits site_id.
 func SiteIDForWrite(planned types.String) *string {
 	out := NoSiteID
 	if helpers.IsConfiguredValue(planned) && planned.ValueString() != "" {

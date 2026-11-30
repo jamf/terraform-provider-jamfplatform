@@ -15,6 +15,7 @@ import (
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 func resourceSchema(t *testing.T) resourceschema.Schema {
@@ -302,4 +303,14 @@ func assertNoWireVocabulary(t *testing.T, label, description string) {
 			t.Errorf("%s description contains wire vocabulary %q:\n%s", label, banned, prose)
 		}
 	}
+}
+
+// TestSiteIDOmittedKeepsStoredValue pins the omit-keeps contract on site_id
+// (the issue #610 class): importing an object that belongs to a site, with a
+// configuration that leaves site_id out, must not plan a move to no site, and
+// a create that leaves it out still lands in no site.
+func TestSiteIDOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewSmartComputerGroupResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.String(t, resp.Schema, "site_id", "7")
 }

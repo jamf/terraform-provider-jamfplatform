@@ -18,6 +18,7 @@ var advancedVolumePurchasingContentSearchTimeoutAttributeTypes = map[string]attr
 }
 
 // noSiteID is the Jamf Pro sentinel for "no site assignment". The Pro /v1
-// advanced-search payload returns `siteId: "-1"` when no site is set, and we
-// always send a site_id so the wire payload is explicit and reads stay stable.
+// advanced-search payload returns `siteId: "-1"` when no site is set. Every
+// write sends a site_id, because the PUT is a full replace; a create that
+// omits site_id sends this.
 const noSiteID = "-1"
