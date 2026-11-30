@@ -5,6 +5,7 @@ package ztna_gateway
 
 import (
 	"context"
+	"maps"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -79,6 +80,67 @@ func TestIPSecSourceAddressesValidator(t *testing.T) {
 			}
 			if !tc.wantError {
 				return
+			}
+			for _, d := range resp.Diagnostics.Errors() {
+				withPath, ok := d.(interface{ Path() path.Path })
+				if !ok || !withPath.Path().Equal(path.Root("ipsec_source_ip_addresses")) {
+					t.Errorf("error %q is not attributed to ipsec_source_ip_addresses", d.Summary())
+				}
+			}
+		})
+	}
+}
+
+// TestIPSecSourceAddressesValidator_UnknownBlocks pins that a wholly unknown
+// block never fails validation. An unknown `ipsec` defers both directions of the
+// rule, because the gateway's form is not settled, and an unknown `contact` or
+// IPsec sub-block leaves the rule applying as before.
+func TestIPSecSourceAddressesValidator_UnknownBlocks(t *testing.T) {
+	setType := tftypes.Set{ElementType: tftypes.String}
+	someAddresses := tftypes.NewValue(setType, []tftypes.Value{tftypes.NewValue(tftypes.String, "3.66.107.208")})
+	noAddresses := tftypes.NewValue(setType, nil)
+
+	withUnknown := func(cfg tfsdk.Config, attribute, nested string) tfsdk.Config {
+		root := cfg.Raw.Type().(tftypes.Object)
+		var values map[string]tftypes.Value
+		if err := cfg.Raw.As(&values); err != nil {
+			t.Fatalf("reading config: %v", err)
+		}
+		copied := make(map[string]tftypes.Value, len(values))
+		maps.Copy(copied, values)
+		if nested == "" {
+			copied[attribute] = tftypes.NewValue(root.AttributeTypes[attribute], tftypes.UnknownValue)
+		} else {
+			blockType := root.AttributeTypes[attribute].(tftypes.Object)
+			var inner map[string]tftypes.Value
+			if err := values[attribute].As(&inner); err != nil {
+				t.Fatalf("reading %s: %v", attribute, err)
+			}
+			innerCopy := make(map[string]tftypes.Value, len(inner))
+			maps.Copy(innerCopy, inner)
+			innerCopy[nested] = tftypes.NewValue(blockType.AttributeTypes[nested], tftypes.UnknownValue)
+			copied[attribute] = tftypes.NewValue(blockType, innerCopy)
+		}
+		cfg.Raw = tftypes.NewValue(root, copied)
+		return cfg
+	}
+
+	cases := map[string]struct {
+		config    tfsdk.Config
+		wantError bool
+	}{
+		"unknown ipsec without addresses":            {config: withUnknown(sourceAddressesConfig(t, false, noAddresses), "ipsec", "")},
+		"unknown ipsec with addresses":               {config: withUnknown(sourceAddressesConfig(t, false, someAddresses), "ipsec", "")},
+		"unknown contact on an internet gateway":     {config: withUnknown(sourceAddressesConfig(t, false, someAddresses), "contact", ""), wantError: true},
+		"unknown phase_1 on an ipsec gateway":        {config: withUnknown(sourceAddressesConfig(t, true, noAddresses), "ipsec", "phase_1"), wantError: true},
+		"unknown jamf_side on a valid ipsec gateway": {config: withUnknown(sourceAddressesConfig(t, true, someAddresses), "ipsec", "jamf_side")},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			var resp resource.ValidateConfigResponse
+			ipsecSourceAddressesValidator{}.ValidateResource(context.Background(), resource.ValidateConfigRequest{Config: tc.config}, &resp)
+			if got := resp.Diagnostics.HasError(); got != tc.wantError {
+				t.Fatalf("HasError = %v, want %v: %v", got, tc.wantError, resp.Diagnostics)
 			}
 			for _, d := range resp.Diagnostics.Errors() {
 				withPath, ok := d.(interface{ Path() path.Path })
