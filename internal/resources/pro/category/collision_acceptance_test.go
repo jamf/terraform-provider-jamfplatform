@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers"
@@ -164,6 +165,38 @@ func TestAccResource_ProCategory_RenameIntoManagedNameOffersNoImport(t *testing.
 			{
 				Config:      twoCategoriesConfig(one, one),
 				ExpectError: regexp.MustCompile(`(?s)Name\s+already\s+in\s+use.*already\s+managed\s+by\s+another\s+resource`),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProCategory_TaintedReplacementKeepsItsName pins issue #595.
+// Terraform plans a tainted resource's replacement as a create, with no prior
+// state or identity, so the check sees the object being replaced. The plan must
+// still succeed and the replacement must apply.
+func TestAccResource_ProCategory_TaintedReplacementKeepsItsName(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	name := "tf-acc-collide-taint-" + testhelpers.RunSuffix()
+	config := fmt.Sprintf(`
+		resource "jamfplatform_pro_category" "test" {
+			name     = %q
+			priority = 7
+		}
+	`, name)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckCategoryDestroy(t),
+		Steps: []resource.TestStep{
+			{Config: config},
+			{
+				Config: config,
+				Taint:  []string{"jamfplatform_pro_category.test"},
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction("jamfplatform_pro_category.test", plancheck.ResourceActionDestroyBeforeCreate),
+					},
+				},
 			},
 		},
 	})

@@ -76,7 +76,11 @@ func patchSoftwareTitleNamespace(classic *proclassic.Client, client *pro.Client)
 // left out of the configuration is the one the title already has, or no site on a
 // create.
 func (r *PatchSoftwareTitleResource) reportTitleCollision(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if !r.collisions.Enabled() || r.client == nil || r.proClient == nil || req.Plan.Raw.IsNull() {
+	if !r.collisions.Enabled() || r.client == nil || r.proClient == nil {
+		return
+	}
+	selfID := r.collisions.NotePlan(ctx, req, resourceTypeName, path.Root("id"))
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 
@@ -95,20 +99,18 @@ func (r *PatchSoftwareTitleResource) reportTitleCollision(ctx context.Context, r
 	}
 
 	var priorKeys []string
-	var selfID string
 	priorSite := noSiteID
 	if !req.State.Raw.IsNull() {
-		var stateNameID, stateSiteID, id types.String
+		var stateNameID, stateSiteID types.String
 		var stateSourceID types.Int64
 		for _, a := range []struct {
 			name string
 			dst  any
-		}{{"name_id", &stateNameID}, {"source_id", &stateSourceID}, {"site_id", &stateSiteID}, {"id", &id}} {
+		}{{"name_id", &stateNameID}, {"source_id", &stateSourceID}, {"site_id", &stateSiteID}} {
 			if diags := req.State.GetAttribute(ctx, path.Root(a.name), a.dst); diags.HasError() {
 				return
 			}
 		}
-		selfID = id.ValueString()
 		if !stateSiteID.IsNull() && !stateSiteID.IsUnknown() {
 			priorSite = stateSiteID.ValueString()
 		}

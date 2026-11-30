@@ -332,17 +332,44 @@ func TestCheck_ListAndFindSourcesMix(t *testing.T) {
 	}
 }
 
-func TestCheck_ManagedElsewhereDoesNotSuggestImport(t *testing.T) {
+// TestCheck_ManagedOnCreateIsAWarning covers the replacement of a tainted
+// resource: Terraform plans it as a create, and the only trace of the object it
+// replaces is that a Read recorded it as managed. Even in ModeError that is a
+// warning, so the plan and a destroy can proceed.
+func TestCheck_ManagedOnCreateIsAWarning(t *testing.T) {
 	ns := widgetNamespace([]Entry{{ID: "7", Key: "a"}}, nil)
 	c := newChecker(ModeError, false)
 	c.NoteManaged(testResourceType, "7")
 	d := c.Check(context.Background(), request(ns, []string{"a"}, nil, ""))
-	if !d.HasError() {
-		t.Fatal("want a collision")
+	if d.HasError() || d.WarningsCount() != 1 {
+		t.Fatalf("want one warning, got %v", d)
 	}
 	detail := d[0].Detail()
 	if strings.Contains(detail, "import {") {
 		t.Errorf("an object this configuration already manages must not be offered for import:\n%s", detail)
+	}
+	for _, want := range []string{"already manages the existing widget", "terraform taint", "another resource in this configuration", "moved block"} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail missing %q:\n%s", want, detail)
+		}
+	}
+}
+
+// TestCheck_ManagedAndPlannedOnCreateIsAnError covers a new resource taking the
+// key of an object another resource holds: that resource has been planned from
+// prior state, so the object is not being replaced and the collision is an error.
+func TestCheck_ManagedAndPlannedOnCreateIsAnError(t *testing.T) {
+	ns := widgetNamespace([]Entry{{ID: "7", Key: "a"}}, nil)
+	c := newChecker(ModeError, false)
+	c.NoteManaged(testResourceType, "7")
+	c.planned.add(testResourceType, "7")
+	d := c.Check(context.Background(), request(ns, []string{"a"}, nil, ""))
+	if !d.HasError() {
+		t.Fatalf("want a collision error, got %v", d)
+	}
+	detail := d[0].Detail()
+	if strings.Contains(detail, "import {") || strings.Contains(detail, "terraform taint") {
+		t.Errorf("an object another resource holds must be reported as such:\n%s", detail)
 	}
 	for _, want := range []string{"already managed by another resource", "moved block"} {
 		if !strings.Contains(detail, want) {
@@ -351,13 +378,39 @@ func TestCheck_ManagedElsewhereDoesNotSuggestImport(t *testing.T) {
 	}
 }
 
+func TestCheck_ManagedOnRenameIsAnError(t *testing.T) {
+	ns := widgetNamespace([]Entry{{ID: "7", Key: "a"}}, nil)
+	c := newChecker(ModeError, false)
+	c.NoteManaged(testResourceType, "7")
+	d := c.Check(context.Background(), request(ns, []string{"a"}, []string{"b"}, "8"))
+	if !d.HasError() || !strings.Contains(d[0].Detail(), "already managed by another resource") {
+		t.Fatalf("a rename onto another managed object's key must be an error, got %v", d)
+	}
+}
+
+func TestCheck_ManagedWarningIsStillAWarningInWarnMode(t *testing.T) {
+	ns := widgetNamespace([]Entry{{ID: "7", Key: "a"}}, nil)
+	c := newChecker(ModeWarn, false)
+	c.NoteManaged(testResourceType, "7")
+	c.planned.add(testResourceType, "7")
+	if d := c.Check(context.Background(), request(ns, []string{"a"}, nil, "")); d.HasError() || d.WarningsCount() != 1 {
+		t.Fatalf("ModeWarn reports every collision as a warning, got %v", d)
+	}
+}
+
 func TestCheck_ManagedUnderAnotherTypeViaAltID(t *testing.T) {
 	ns := widgetNamespace([]Entry{{ID: "7", Key: "a", AltIDs: map[string]string{"jamfplatform_other": "uuid-7"}}}, nil)
 	c := newChecker(ModeError, false)
 	c.NoteManaged("jamfplatform_other", "uuid-7")
-	d := c.Check(context.Background(), request(ns, []string{"a"}, nil, ""))
+	d := c.Check(context.Background(), request(ns, []string{"a"}, []string{"b"}, "8"))
 	if !d.HasError() || strings.Contains(d[0].Detail(), "import {") {
 		t.Fatalf("an object managed under its other resource type must not be offered for import: %v", d)
+	}
+
+	c.planned.add("jamfplatform_other", "uuid-7")
+	d = c.Check(context.Background(), request(ns, []string{"a"}, nil, ""))
+	if !d.HasError() {
+		t.Fatalf("an object planned under its other resource type is held by another resource: %v", d)
 	}
 }
 

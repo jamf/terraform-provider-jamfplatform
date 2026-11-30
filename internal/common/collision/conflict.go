@@ -46,25 +46,26 @@ func (c *Checker) CreateConflictHint(err error, resourceType string) string {
 		product, which, which)
 }
 
-// duplicateMarkers are the phrases an API uses, in a 400 or 422 error detail, to
-// refuse a value another object already holds: Jamf Pro v1 answers
-// "[DUPLICATE_FIELD] name: duplicate name" with a 400, where Classic and most
-// Platform services answer 409.
-var duplicateMarkers = []string{"duplicate", "already exist", "already in use", "must be unique"}
+// duplicateMarkers are the phrases an API uses, in an error detail, to refuse a
+// value another object already holds. Jamf Pro v1 answers "[DUPLICATE_FIELD]
+// name: duplicate name" with a 400, Classic "Duplicate name" with a 409, Jamf
+// Account "Domain is already added to your organization" with a 409, and Jamf
+// Security Cloud "Hostname '...' is already assigned to another App." with a 409.
+var duplicateMarkers = []string{"duplicate", "already exist", "already in use", "already added", "already assigned", "must be unique"}
 
-// isDuplicateRefusal reports whether err is an API refusal of a duplicate: any
-// 409, or a 400 or 422 whose structured error details say so. The match is
-// deliberately loose, since the hint it gates reads as a possibility and not a
-// diagnosis.
+// isDuplicateRefusal reports whether err is a 400, 409 or 422 whose error details
+// say the value is already taken. A 409 alone is not enough: Classic answers 409
+// for unrelated refusals too ("Problem with script", "Unable to update the
+// database", "Problem with distribution server", wire-probed 2026-11-30), and a
+// duplicate hint there points at the wrong cause. The match is otherwise loose,
+// since the hint it gates reads as a possibility and not a diagnosis.
 func isDuplicateRefusal(err error) bool {
 	apiErr := jamfplatform.AsAPIError(err)
 	if apiErr == nil {
 		return false
 	}
 	switch apiErr.StatusCode {
-	case http.StatusConflict:
-		return true
-	case http.StatusBadRequest, http.StatusUnprocessableEntity:
+	case http.StatusBadRequest, http.StatusConflict, http.StatusUnprocessableEntity:
 		for _, detail := range apiErr.Details() {
 			text := strings.ToLower(detail.Code + " " + detail.Description)
 			for _, marker := range duplicateMarkers {
