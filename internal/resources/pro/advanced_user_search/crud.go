@@ -18,6 +18,7 @@ package advanced_user_search
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
@@ -36,9 +37,18 @@ const dsGroupObjectType = criteria.ObjectTypeUser
 // resets such a criterion's planned value to the prior state value so
 // `terraform plan` shows nothing to change. Skips create (no prior state) and
 // destroy (no plan); soft — any resolve failure leaves the diff intact.
+//
+// A criteria list that is not settled yet, such as one built with a for
+// expression over a value known only at apply, has nothing to suppress, so it
+// returns before the whole-model decode (criteria.CriteriaSettledAtPlanTime).
 func (r *AdvancedUserSearchResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.reportNameCollision(ctx, req, resp)
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || r.ldap == nil {
+		return
+	}
+	settled, diags := criteria.CriteriaSettledAtPlanTime(ctx, req.Plan, path.Root("criteria"))
+	resp.Diagnostics.Append(diags...)
+	if !settled || resp.Diagnostics.HasError() {
 		return
 	}
 	var plan, state AdvancedUserSearchResourceModel
