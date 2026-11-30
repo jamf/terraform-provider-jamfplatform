@@ -25,6 +25,11 @@ import (
 //	allow_multiple_values = true                     → only valid when input_type =
 //	                                                   DIRECTORY_SERVICE_ATTRIBUTE_MAPPING
 //
+// A configured empty popup_menu_choices counts as set: the state builder reads
+// choices back as null for every input type but POPUP, so a [] beside TEXT
+// planned [] and applied null ("Provider produced inconsistent result after
+// apply").
+//
 // Custom resource.ConfigValidator because the constraint is value-specific.
 type inputTypeConfigValidator struct{}
 
@@ -51,7 +56,7 @@ func (inputTypeConfigValidator) ValidateResource(ctx context.Context, req resour
 	}
 	inputType := data.InputType.ValueString()
 
-	popupSet := !data.PopupMenuChoices.IsNull() && !data.PopupMenuChoices.IsUnknown() && len(data.PopupMenuChoices.Elements()) > 0
+	popupSet := !data.PopupMenuChoices.IsNull() && !data.PopupMenuChoices.IsUnknown()
 	dsaSet := isStringSet(data.DirectoryServiceAttribute)
 
 	switch inputType {
