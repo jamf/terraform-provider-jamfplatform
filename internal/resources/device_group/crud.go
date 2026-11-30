@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/devicegroups"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/groupcollision"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
@@ -47,6 +48,10 @@ func isDeletePropagationConflict(err error) bool {
 // (a raw base64 value swapped for the equivalent group name, or vice versa).
 // Skips create (no prior state) and destroy (no plan); soft — any resolve
 // failure leaves the diff intact.
+//
+// A criteria list that is not settled yet, such as one built with a for
+// expression over a value known only at apply, has nothing to suppress, so it
+// returns before the whole-model decode (criteria.CriteriaSettledAtPlanTime).
 func (r *DeviceGroupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Runs ahead of the create/destroy guard below: a group entering or leaving
 	// management changes what everything scoped to it applies to, so both deserve
@@ -56,6 +61,11 @@ func (r *DeviceGroupResource) ModifyPlan(ctx context.Context, req resource.Modif
 	r.reportMembershipImpact(ctx, req, resp)
 
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || r.proClient == nil {
+		return
+	}
+	settled, diags := criteria.CriteriaSettledAtPlanTime(ctx, req.Plan, path.Root("criteria"))
+	resp.Diagnostics.Append(diags...)
+	if !settled || resp.Diagnostics.HasError() {
 		return
 	}
 	var plan, state DeviceGroupResourceModel
