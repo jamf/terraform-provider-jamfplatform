@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -54,6 +55,24 @@ const (
 
 // uuidRegex matches UUID strings used to validate device group IDs.
 var uuidRegex = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
+// minComponentBlocks and maxComponentBlocks bound component_blocks to the step count the blueprints
+// service accepts on update, which is why the attribute is Required (issue #604). Wire-probed on the
+// EU environment 2026-11-30 with SDK v1.12.1: a create carrying no steps succeeds, but an update
+// carrying `steps: []` is refused `400 [Size] steps: size must be between 1 and 100`. Update always
+// sends the full step list (see Update), so a blueprint written with no blocks, or imported under a
+// configuration that omits the attribute, could be created or adopted and then never written again.
+// The bound refuses that shape at plan instead. Optional to Required leaves the state type alone, so
+// the schema version does not move.
+//
+// A blueprint that holds no steps on the platform (one emptied in the web editor) still reads back
+// with component_blocks null. Configuration generated from it therefore writes
+// `component_blocks = null`, which this rule refuses, and the operator has to add a block before the
+// first plan. That is deliberate: no write could succeed against that blueprint without one.
+const (
+	minComponentBlocks = 1
+	maxComponentBlocks = 100
+)
 
 // NewBlueprintResource returns a new instance of BlueprintResource.
 func NewBlueprintResource() resource.Resource {
@@ -130,8 +149,12 @@ func blueprintSchemaAttributes(ctx context.Context) map[string]schema.Attribute 
 		}),
 		"component_blocks": schema.ListNestedAttribute{
 			MarkdownDescription: "Ordered list of component blocks. Each block appears as a step in the Jamf Blueprints editor, with its own name, " +
-				"its own activation condition, and its own set of components. Blocks are applied in the order listed.",
-			Optional: true,
+				"its own activation condition, and its own set of components. Blocks are applied in the order listed. " +
+				"A blueprint holds 1–100 blocks.",
+			Required: true,
+			Validators: []validator.List{
+				listvalidator.SizeBetween(minComponentBlocks, maxComponentBlocks),
+			},
 			NestedObject: schema.NestedAttributeObject{
 				Attributes: componentBlockAttributes(),
 			},

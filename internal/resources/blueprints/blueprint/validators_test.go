@@ -682,3 +682,129 @@ func TestLegacyPayloadValidator_MCXVariantPayloadTypes(t *testing.T) {
 		}
 	})
 }
+
+// wifiSettings renders the Wi-Fi payload TestAccResource_Blueprint_LegacyPayloads_RedactedCredentials
+// applies, with the three credentials the platform returns redacted set to the given values.
+func wifiSettings(t *testing.T, password, userName, userPassword string) string {
+	t.Helper()
+
+	encoded, err := json.Marshal(map[string]any{
+		"SSID_STR":       "EXAMPLE-CORP",
+		"EncryptionType": "WPA2",
+		"AutoJoin":       true,
+		"Password":       password,
+		"EAPClientConfiguration": map[string]any{
+			"AcceptEAPTypes": []any{25},
+			"UserName":       userName,
+			"UserPassword":   userPassword,
+			"OuterIdentity":  "anonymous",
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshalling a Wi-Fi payload: %v", err)
+	}
+	return string(encoded)
+}
+
+// TestLegacyPayloadValidator_RedactedValueIsRefused pins issue #605. The platform returns a Wi-Fi
+// Password, and EAPClientConfiguration's UserName and UserPassword, as a run of asterisks, so an
+// imported blueprint and configuration generated from it carry the asterisks. restoreRedactedValues
+// then restores the authored asterisks onto the wire ones and the plan settles, and the next write
+// stores them as the credential. Each redacted value must be its own error on the payload's
+// settings, naming the payload type and the setting's path, and nothing else may fire for a payload
+// that is otherwise clean.
+func TestLegacyPayloadValidator_RedactedValueIsRefused(t *testing.T) {
+	t.Parallel()
+
+	const redacted = "**********"
+	const payloadType = "com.apple.wifi.managed"
+
+	diags := validateBlockLegacyPayloads(t, legacyPayloadListValue(t, [2]string{payloadType, wifiSettings(t, redacted, redacted, redacted)}))
+
+	if len(diags.Warnings()) != 0 {
+		t.Errorf("the finding must be an error, not a warning: %v", diags.Warnings())
+	}
+	errs := diags.Errors()
+	if len(errs) != 3 {
+		t.Fatalf("expected 3 errors, one per redacted value, got %v", errs)
+	}
+
+	wantPath := legacyPayloadsListPath().AtListIndex(0).AtName("settings")
+	for i, setting := range []string{"EAPClientConfiguration.UserName", "EAPClientConfiguration.UserPassword", "Password"} {
+		reported := errs[i]
+		if reported.Summary() != redactedValueSummary {
+			t.Errorf("error %d summary = %q, want %q", i, reported.Summary(), redactedValueSummary)
+		}
+		if !strings.HasPrefix(reported.Detail(), setting+" in this "+payloadType+" payload") {
+			t.Errorf("error %d does not name %s in %s: %s", i, setting, payloadType, reported.Detail())
+		}
+		if !strings.Contains(reported.Detail(), "Replace them with the real value") {
+			t.Errorf("error %d does not tell the operator to replace the value: %s", i, reported.Detail())
+		}
+		withPath, ok := reported.(diag.DiagnosticWithPath)
+		if !ok {
+			t.Fatalf("error %d is not an attribute error carrying a path: %T", i, reported)
+		}
+		if !withPath.Path().Equal(wantPath) {
+			t.Errorf("error %d path = %s, want %s", i, withPath.Path(), wantPath)
+		}
+	}
+}
+
+// TestLegacyPayloadValidator_RealCredentialPasses is the other half of issue #605: the check must
+// not reject the configuration the error tells an operator to write, nor a short run of asterisks
+// isRedacted does not trust as the placeholder.
+func TestLegacyPayloadValidator_RealCredentialPasses(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		password string
+	}{
+		{name: "a real credential", password: "not-a-real-psk-abc123"},
+		{name: "three asterisks", password: "***"},
+		{name: "asterisks around text", password: "**psk**"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			settings := wifiSettings(t, tc.password, "svc-wifi", "not-a-real-password-abc123")
+			if diags := validateBlockLegacyPayloads(t, legacyPayloadListValue(t, [2]string{"com.apple.wifi.managed", settings})); len(diags) != 0 {
+				t.Errorf("a payload with no redacted value produced diagnostics: %v", diags)
+			}
+		})
+	}
+}
+
+// TestRedactedSettingPaths pins the paths a redaction finding names. They are spelled the way
+// appleprofiles.Problem.Path and discardedSettingsPaths spell them, so an operator reads one
+// notation across every legacy payload diagnostic, and they come back in key order so that the
+// diagnostics are stable across plans.
+func TestRedactedSettingPaths(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		settings string
+		want     []string
+	}{
+		{name: "top level", settings: `{"Password":"**********","SSID_STR":"X"}`, want: []string{"Password"}},
+		{name: "nested", settings: `{"EAPClientConfiguration":{"UserPassword":"****"}}`, want: []string{"EAPClientConfiguration.UserPassword"}},
+		{name: "array entry", settings: `{"Accounts":[{"Password":"x"},{"Password":"**********"}]}`, want: []string{"Accounts[1].Password"}},
+		{name: "array of strings", settings: `{"Secrets":["a","**********"]}`, want: []string{"Secrets[1]"}},
+		{name: "key order", settings: `{"b":"****","a":"****"}`, want: []string{"a", "b"}},
+		{name: "nothing redacted", settings: `{"Password":"***","Count":4,"Flag":true,"Empty":null}`, want: nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(tc.settings), &settings); err != nil {
+				t.Fatalf("decoding settings: %v", err)
+			}
+			if got := redactedSettingPaths(settings, ""); !slices.Equal(got, tc.want) {
+				t.Errorf("redactedSettingPaths = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

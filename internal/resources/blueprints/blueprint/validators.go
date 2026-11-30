@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -35,6 +37,9 @@ import (
 // exactly one preference domain. A Mac applies one of several and drops the others, and Jamf
 // discards an empty dictionary. See appendMCXDomainProblems.
 //
+// And it refuses a setting that holds Jamf's redaction placeholder, which an imported or generated
+// configuration carries in place of a credential. See appendRedactedValueProblems.
+//
 // A payload whose settings are not yet known is skipped silently. Terraform calls validators twice
 // during a plan: first while validating, when module variables and each.key or each.value are still
 // unknown, and again while planning, with those values resolved. Reading an unknown as empty would
@@ -56,7 +61,7 @@ func (v legacyPayloadSchemaValidator) Description(ctx context.Context) string {
 func (v legacyPayloadSchemaValidator) MarkdownDescription(context.Context) string {
 	_, release := appleprofiles.Provenance()
 	return fmt.Sprintf(
-		"each payload's settings must match Apple's declared keys for its payload type (schemas from %s), and a custom settings payload must set exactly one preference domain",
+		"each payload's settings must match Apple's declared keys for its payload type (schemas from %s), a custom settings payload must set exactly one preference domain, and no setting may hold a redacted value",
 		release,
 	)
 }
@@ -90,6 +95,72 @@ func (v legacyPayloadSchemaValidator) ValidateList(ctx context.Context, req vali
 
 		appendPayloadProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry, entry.AtName("payload_type"), entry.AtName("settings"))
 		appendMCXDomainProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry.AtName("settings"))
+		appendRedactedValueProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry.AtName("settings"))
+	}
+}
+
+// redactedValueSummary is the summary appendRedactedValueProblems reports under.
+const redactedValueSummary = "Legacy payload setting holds a redacted value"
+
+// appendRedactedValueProblems reports every setting whose configured value is the run of asterisks
+// the platform returns in place of a credential (see isRedacted), naming the payload type and the
+// setting's path.
+//
+// The placeholder reaches configuration through import and through `-generate-config-out` (issue
+// #605). restoreRedactedValues has no authored value to put back on either path, so state keeps what
+// the platform returned, and configuration generated from that state carries it as if it were the
+// credential. Applied unchanged, that configuration plans no change at first, because it matches
+// state. The next write of the blueprint for any other reason then sends the placeholder back, and
+// the platform stores it as the credential. Nothing on the read side can tell the operator, because
+// restoreRedactedValues substitutes an authored placeholder for the wire one and the plan settles.
+//
+// It is an error rather than a warning for the same reason as appendPayloadProblems: the outcome it
+// prevents is a green apply that breaks the payload on the device. It runs over legacy payload
+// settings only, because those are the only settings the provider restores a redaction for, and it
+// recognises the value rather than a list of keys for the reason redactionSentinel gives. Its
+// findings sit beside the schema and preference-domain findings and change neither.
+func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, settings map[string]any, settingsPath path.Path) {
+	for _, settingPath := range redactedSettingPaths(settings, "") {
+		diags.AddAttributeError(
+			settingsPath,
+			redactedValueSummary,
+			fmt.Sprintf(
+				"%s in this %s payload holds the asterisks the platform returns in place of a credential. "+
+					"An imported blueprint and a generated configuration carry them because the real value cannot "+
+					"be read back. Replace them with the real value. If this configuration is applied unchanged, "+
+					"the asterisks are stored as the credential the next time the blueprint is written.",
+				settingPath, payloadType,
+			),
+		)
+	}
+}
+
+// redactedSettingPaths returns the path of every redacted value under value, in key order, spelled
+// the way appleprofiles.Problem.Path and discardedSettingsPaths spell one: dotted keys, with array
+// entries indexed.
+func redactedSettingPaths(value any, at string) []string {
+	switch typed := value.(type) {
+	case map[string]any:
+		var paths []string
+		for _, key := range slices.Sorted(maps.Keys(typed)) {
+			child := key
+			if at != "" {
+				child = at + "." + key
+			}
+			paths = append(paths, redactedSettingPaths(typed[key], child)...)
+		}
+		return paths
+	case []any:
+		var paths []string
+		for i, entry := range typed {
+			paths = append(paths, redactedSettingPaths(entry, fmt.Sprintf("%s[%d]", at, i))...)
+		}
+		return paths
+	default:
+		if isRedacted(value) {
+			return []string{at}
+		}
+		return nil
 	}
 }
 

@@ -410,6 +410,8 @@ func isRedacted(value any) bool {
 // Only a redacted leaf is substituted, and only where the author actually wrote something at the same
 // path. On import there is nothing to restore from, so the sentinel stays in state — the value is not
 // recoverable from the service, and inventing one would be worse than showing what it returned.
+// Configuration generated from that state carries the sentinel, which this function would then
+// restore onto itself, so appendRedactedValueProblems refuses it at plan instead.
 func restoreRedactedValues(wire, authored any) any {
 	switch typed := wire.(type) {
 	case map[string]any:

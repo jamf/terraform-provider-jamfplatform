@@ -30,8 +30,8 @@ func TestBlueprintResource_SchemaComponentBlocks(t *testing.T) {
 	if !ok {
 		t.Fatal("missing component_blocks attribute")
 	}
-	if !attr.IsOptional() {
-		t.Error("component_blocks should be optional")
+	if !attr.IsRequired() {
+		t.Error("component_blocks should be required")
 	}
 
 	list, ok := attr.(resourceschema.ListNestedAttribute)

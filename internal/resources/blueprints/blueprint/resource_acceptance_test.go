@@ -962,6 +962,11 @@ func TestAccDataSource_BlueprintComponents(t *testing.T) {
 // wrong type and a missing required key both fail the write outright, and a miscased key is stored
 // under Apple's spelling, which configuration could never match. Every case here was wire-probed
 // against a live tenant before being pinned.
+//
+// One step is not Apple's rule but the provider's (issue #605): a Wi-Fi Password set to the
+// asterisks the platform returns in place of a credential, as an imported or generated
+// configuration carries it, is refused at plan, because applying it would store the asterisks as
+// the credential.
 func TestAccResource_Blueprint_LegacyPayloads_SchemaValidation(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -1032,6 +1037,11 @@ func TestAccResource_Blueprint_LegacyPayloads_SchemaValidation(t *testing.T) {
 				// Terraform wraps diagnostic text at roughly 80 columns, so the pattern must stay
 				// inside one rendered line (see the payload type, which the message quotes first).
 				ExpectError: regexp.MustCompile(`payload type "com\.apple\.Dock" is not spelled`),
+				PlanOnly:    true,
+			},
+			{
+				Config:      config("com.apple.wifi.managed", `jsonencode({ SSID_STR = "TF-ACC-REDACTED", EncryptionType = "WPA2", AutoJoin = true, Password = "**********" })`),
+				ExpectError: regexp.MustCompile(`holds a redacted value`),
 				PlanOnly:    true,
 			},
 			{
