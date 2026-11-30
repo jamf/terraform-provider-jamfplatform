@@ -92,6 +92,13 @@ func TestCreateConflictHint_ConflictNeedsADuplicateDetail(t *testing.T) {
 	if got := c.CreateConflictHint(coded, testResourceType); got == "" {
 		t.Error("a 409 whose code says duplicate must be explained")
 	}
+	unstructured := &jamfplatform.APIResponseError{StatusCode: 409, Body: `{"messageKey":null,"messageParams":null,"message":"Benchmark '6b0dd895cb81752cf15d13af' with title 'tf-acc-collide-pair-1796069475' already exists.","error":"DuplicateFieldException","logref":"05aa51ed7aefc7eab3df18b510196670","statusCode":409}`}
+	if got := c.CreateConflictHint(unstructured, testResourceType); got == "" {
+		t.Error("a 409 whose unstructured body says the value exists must be explained")
+	}
+	if got := c.CreateConflictHint(&jamfplatform.APIResponseError{StatusCode: 409, Body: "Problem with script"}, testResourceType); got != "" {
+		t.Errorf("a 409 whose unstructured body is not a duplicate must not be explained: %q", got)
+	}
 	for _, body := range []string{"Problem with script", "Unable to update the database", "Problem with distribution server", "Conflict"} {
 		if got := c.CreateConflictHint(conflict(body), testResourceType); got != "" {
 			t.Errorf("a 409 %q is not a duplicate refusal and must not be explained: %q", body, got)

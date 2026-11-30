@@ -59,6 +59,12 @@ var duplicateMarkers = []string{"duplicate", "already exist", "already in use", 
 // database", "Problem with distribution server", wire-probed 2026-11-30), and a
 // duplicate hint there points at the wrong cause. The match is otherwise loose,
 // since the hint it gates reads as a possibility and not a diagnosis.
+//
+// A response with no structured details is matched on its body instead. The
+// compliance benchmarks service answers a duplicate title with its own shape,
+// `{"message":"Benchmark '…' with title '…' already exists.","error":
+// "DuplicateFieldException",…}`, which carries no `errors` array (CI, PR #621,
+// 2026-11-30).
 func isDuplicateRefusal(err error) bool {
 	apiErr := jamfplatform.AsAPIError(err)
 	if apiErr == nil {
@@ -66,12 +72,21 @@ func isDuplicateRefusal(err error) bool {
 	}
 	switch apiErr.StatusCode {
 	case http.StatusBadRequest, http.StatusConflict, http.StatusUnprocessableEntity:
-		for _, detail := range apiErr.Details() {
-			text := strings.ToLower(detail.Code + " " + detail.Description)
-			for _, marker := range duplicateMarkers {
-				if strings.Contains(text, marker) {
-					return true
-				}
+	default:
+		return false
+	}
+	texts := make([]string, 0, len(apiErr.Details()))
+	for _, detail := range apiErr.Details() {
+		texts = append(texts, detail.Code+" "+detail.Description)
+	}
+	if len(texts) == 0 {
+		texts = append(texts, apiErr.Body)
+	}
+	for _, text := range texts {
+		text = strings.ToLower(text)
+		for _, marker := range duplicateMarkers {
+			if strings.Contains(text, marker) {
+				return true
 			}
 		}
 	}
