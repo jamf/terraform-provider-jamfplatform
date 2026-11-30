@@ -24,6 +24,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
@@ -271,6 +272,14 @@ func (r *MacAppResource) ImportState(ctx context.Context, req resource.ImportSta
 // It also refuses device-based VPP licensing with no volume purchasing location
 // (validateVppDeviceLicenseLocation), which needs the planned value and so
 // cannot be a config validator.
+//
+// Each group set is read with GetAttribute as a typed set, never by decoding the
+// whole plan. The model holds its blocks as struct pointers, which cannot carry
+// an unknown value, so a whole-plan decode fails the plan with an error blaming
+// the provider whenever any block is wholly unknown, such as `vpp` set from
+// another resource's attribute before that resource exists. A set under an
+// unknown scope reads as null and the preflight defers (STYLE_GUIDE §Config-time
+// validators MUST defer on unknown values).
 func (r *MacAppResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Runs ahead of any guard below: an object entering or leaving management
 	// changes what its scope receives, so creates and destroys are reported too.
@@ -282,24 +291,15 @@ func (r *MacAppResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 		return
 	}
 
-	var plan MacAppResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Scope == nil {
-		return
-	}
-
-	scopeRoot := path.Root("scope")
-	if plan.Scope.Limitations != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Limitations.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("limitations").AtName("directory_service_user_group_names"),
-		)...)
-	}
-	if plan.Scope.Exclusions != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Exclusions.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("exclusions").AtName("directory_service_user_group_names"),
-		)...)
+	for _, block := range []string{"limitations", "exclusions"} {
+		groupsPath := path.Root("scope").AtName(block).AtName("directory_service_user_group_names")
+		var groups types.Set
+		diags := req.Plan.GetAttribute(ctx, groupsPath, &groups)
+		resp.Diagnostics.Append(diags...)
+		if diags.HasError() {
+			continue
+		}
+		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(ctx, r.ldapSearcher, groups, groupsPath)...)
 	}
 }
 
