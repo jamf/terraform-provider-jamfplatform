@@ -32,7 +32,7 @@ list "jamfplatform_pro_policy" "all" {
   provider = jamfplatform
 
   config {
-    filter {
+    filter = {
       name_substring = "tf-acc-"
     }
   }

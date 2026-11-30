@@ -54,7 +54,7 @@ list "jamfplatform_pro_static_mobile_device_group" "loaners" {
 
 ### Optional
 
-- `filter` (Attributes List) Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
+- `filter` (Attributes List) Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 <a id="nestedatt--filter"></a>
