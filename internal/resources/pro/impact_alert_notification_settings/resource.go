@@ -20,6 +20,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -125,6 +126,7 @@ func (r *ImpactAlertNotificationSettingsResource) Schema(ctx context.Context, re
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated at plan time. The single

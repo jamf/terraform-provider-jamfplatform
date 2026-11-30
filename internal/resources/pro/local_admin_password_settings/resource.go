@@ -24,6 +24,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -133,6 +134,7 @@ func (r *LocalAdminPasswordSettingsResource) Schema(ctx context.Context, req res
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource.

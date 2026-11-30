@@ -28,6 +28,7 @@ import (
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -270,6 +271,7 @@ func (r *CloudIdentityProviderResource) Schema(ctx context.Context, req resource
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated at plan time.

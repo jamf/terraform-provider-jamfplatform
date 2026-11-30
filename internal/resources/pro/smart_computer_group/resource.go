@@ -226,6 +226,7 @@ func (r *SmartComputerGroupResource) Schema(ctx context.Context, req resource.Sc
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires both clients into the resource through the shared

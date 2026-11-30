@@ -8,6 +8,7 @@ package category_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -88,6 +89,33 @@ func TestAccResource_ProCategory_Basic(t *testing.T) {
 				ImportStateVerifyIgnore: []string{
 					"timeouts",
 				},
+			},
+		},
+	})
+}
+
+// TestAccResource_ProCategory_AstralCharacterRejected pins the plan-time
+// rejection of a character above U+FFFF (#594). Jamf Pro stores one as
+// U+FFFD, so before the check the category was created and the apply then
+// failed on the post-apply consistency check, tainting it. Every Jamf Pro
+// resource carries the same check; internal/conformance proves that, and
+// this test proves it reaches a real plan.
+func TestAccResource_ProCategory_AstralCharacterRejected(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	name := "tf-acc-pro-category-astral-" + testhelpers.RunSuffix() + " \U0001F600"
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckCategoryDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+					resource "jamfplatform_pro_category" "test" {
+						name = %q
+					}
+				`, name),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`U\+1F600`),
 			},
 		},
 	})

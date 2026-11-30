@@ -319,6 +319,7 @@ func (r *AppInstallerResource) Schema(ctx context.Context, req resource.SchemaRe
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared

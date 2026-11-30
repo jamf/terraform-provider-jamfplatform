@@ -281,6 +281,7 @@ func (r *FileShareDistributionPointResource) Schema(ctx context.Context, req res
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the plan-time cross-field validators.

@@ -162,6 +162,7 @@ Point ` + "`image_file_source`" + ` at the file you uploaded. This store hands a
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource.
