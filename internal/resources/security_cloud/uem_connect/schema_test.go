@@ -11,8 +11,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	dsschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/list"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 func resourceSchema(t *testing.T) schema.Schema {
@@ -298,4 +301,20 @@ func TestUEMConnectListResource_TakesNoConfiguration(t *testing.T) {
 	if !strings.Contains(resp.Schema.Description, "import") {
 		t.Errorf("the description should say what the list resource is for:\n%s", resp.Schema.Description)
 	}
+}
+
+// TestSyncSettingsOmittedKeepStoredValue pins the omit-keeps contract (the
+// issue #610 class) on the seven top-level sync settings. Every write sends them
+// whole, so a schema Default reset each one an imported configuration left out.
+// Now a new integration that omits one gets what the Default sent, and an
+// update or an import that omits it keeps the stored value.
+func TestSyncSettingsOmittedKeepStoredValue(t *testing.T) {
+	s := resourceSchema(t)
+	omitkeeps.BoolCreates(t, s, path.Root("enabled"), false, true)
+	omitkeeps.BoolCreates(t, s, path.Root("scheduled_sync_enabled"), false, true)
+	omitkeeps.Int64Creates(t, s, path.Root("sync_refresh_interval_minutes"), 60, defaultSyncRefreshIntervalMinutes)
+	omitkeeps.StringCreates(t, s, path.Root("uem_auto_delete_behavior"), "keep_deleted_or_retired", defaultUEMAutoDeleteBehaviour)
+	omitkeeps.BoolCreates(t, s, path.Root("device_risk_uem_signaling_enabled"), true, false)
+	omitkeeps.BoolCreates(t, s, path.Root("disable_sync_on_auth_error"), false, true)
+	omitkeeps.BoolCreates(t, s, path.Root("concurrent_device_sync_enabled"), false, true)
 }

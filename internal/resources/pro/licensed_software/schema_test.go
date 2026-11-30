@@ -9,8 +9,11 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/list"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 const wantTypeName = "jamfplatform_pro_licensed_software"
@@ -154,4 +157,14 @@ func TestLicensedSoftwareListResource_Schema(t *testing.T) {
 	if _, ok := resp.Schema.Attributes["filter"]; !ok {
 		t.Errorf("list schema missing filter attribute")
 	}
+}
+
+// TestPlatformOmittedKeepsStoredValue pins the omit-keeps contract (the issue
+// #610 class) on platform. The schema Default used to run before the carry
+// modifier, so an omitted platform planned Any on every update; now a new
+// record gets Any and an update or import that omits it keeps the stored value.
+func TestPlatformOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewLicensedSoftwareResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.StringCreates(t, resp.Schema, path.Root("platform"), "Mac", "Any")
 }

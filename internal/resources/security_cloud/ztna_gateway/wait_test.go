@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
-	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/securitycloud"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 // scriptedReader returns a gatewayReader that answers with the given states in
@@ -442,7 +443,7 @@ func TestGatewayWaitTarget_Gates(t *testing.T) {
 			wantWait: false,
 		},
 		{
-			name:      "a null enabled value waits to come up, matching the schema default",
+			name:      "a null enabled value waits to come up, matching what a new gateway gets",
 			plan:      GatewayResourceModel{Enabled: types.BoolNull()},
 			wantWait:  true,
 			wantState: []string{securitycloud.GatewayStatusStateUp},
@@ -470,32 +471,20 @@ func TestGatewayWaitTarget_Gates(t *testing.T) {
 // TestGatewayWaitTarget_DependsOnTheEnabledDefault pins the coupling that makes the
 // null case above safe.
 //
-// The gate reads `enabled` with ValueBool(), which answers false for a null value as
-// well as for an explicit false. That is only correct because the schema defaults
-// `enabled` to true, so the framework has already replaced a null with true by the
-// time Create or Update sees the plan and the gate never meets one. Nothing in the
-// gate itself expresses that dependency, so removing the default — or flipping it to
-// false — would silently stop every gateway that does not set `enabled` explicitly
-// from waiting, and no other test here would fail.
+// The gate treats a null `enabled` as enabled. That is only correct because a new
+// gateway that omits `enabled` plans true: the plan modifier on `enabled` fills it
+// before Create sees the plan, and carries the stored value on update, so the gate
+// never meets a null. Nothing in the gate itself expresses that dependency, so
+// removing the create value, or flipping it to false, would silently stop every
+// gateway that does not set `enabled` explicitly from waiting for the right state,
+// and no other test here would fail. omitkeeps.BoolCreates runs the schema's own
+// modifiers for an omitted `enabled` on create, so it fails in that case, and also
+// pins that an update or import keeps the stored value.
 //
-// This test fails in that case. If it does, the fix is to decide what an absent
-// `enabled` should mean and make the gate say so, not to update the expectation.
+// If it fails, the fix is to decide what an absent `enabled` should mean and make
+// the gate say so, not to update the expectation.
 func TestGatewayWaitTarget_DependsOnTheEnabledDefault(t *testing.T) {
-	s := resourceSchema(t)
-
-	enabled, ok := s.Attributes["enabled"].(rschema.BoolAttribute)
-	if !ok {
-		t.Fatalf("enabled must be a BoolAttribute, got %T", s.Attributes["enabled"])
-	}
-	if enabled.Default == nil {
-		t.Fatal("enabled must carry a schema default: gatewayWaitTarget treats a null value as enabled to match it")
-	}
-
-	var resp defaults.BoolResponse
-	enabled.Default.DefaultBool(context.Background(), defaults.BoolRequest{}, &resp)
-	if !resp.PlanValue.ValueBool() {
-		t.Errorf("enabled defaults to %v; gatewayWaitTarget treats a null enabled as true, so an unset enabled would now wait for the wrong state", resp.PlanValue)
-	}
+	omitkeeps.BoolCreates(t, resourceSchema(t), path.Root("enabled"), false, true)
 }
 
 // TestAppendGatewayWaitWarning_NamesTheStateReached pins that an exhausted wait is

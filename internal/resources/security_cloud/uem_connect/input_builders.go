@@ -75,8 +75,9 @@ func buildConnectorCreateInput(plan UEMConnectResourceModel, writeOnlyClientSecr
 // replacement, so an omitted field is not left alone — it is reset to Jamf's
 // default. A sparse body built from "what the user changed" would therefore
 // silently revert the rest of the integration's configuration, which is why the
-// resource declares each of these Optional+Computed with a default and reads them
-// back out of the plan rather than deciding what to include.
+// resource declares each of these Optional+Computed, planned with a fixed value on
+// create and the stored value on update (planmodifiers.CreateOnlyDefault*), and
+// reads them back out of the plan rather than deciding what to include.
 //
 // `groupSettings` is the one field the server does leave alone when omitted. It is
 // still sent unconditionally: relying on the exemption would make the write's
@@ -87,8 +88,9 @@ func buildConnectorCreateInput(plan UEMConnectResourceModel, writeOnlyClientSecr
 // helpers.OptionalStringPointer and friends. Those helpers exist to drop a field
 // that is Null or Unknown, which is the right behaviour almost everywhere and the
 // wrong behaviour here — a dropped field is a reset. Every one of these attributes
-// carries a schema default, so none can be Unknown, and the nested members that
-// genuinely are optional do use the helpers.
+// has a planned value by apply time (the create value, the stored value, or the
+// configured one; the state builder never stores a null for them), so none is
+// Unknown, and the nested members that genuinely are optional do use the helpers.
 func buildSyncSettingsInput(plan UEMConnectResourceModel) (*securitycloud.SyncSettings, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
