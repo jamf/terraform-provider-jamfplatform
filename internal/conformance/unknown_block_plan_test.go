@@ -19,7 +19,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform"
 
@@ -64,12 +67,14 @@ const unknownBlockMaxDepth = 3
 // Limits. A step that returns before decoding because a lookup failed (the stub
 // finds nothing) is exercised only up to that lookup, and a construct whose
 // Configure refuses both stub scopes runs unconfigured; the test logs those.
-// The steps behind such guards carry per-package unit tests instead. A
-// collection is made unknown as a whole, never an element inside a known
-// collection, and only object attributes are descended into, so a struct-slice
-// decode of a known list holding one unknown element is not covered. Attribute
-// validators and plan modifiers receive typed values from the framework and are
-// not run here.
+// The steps behind such guards carry per-package unit tests instead. A list or
+// set of objects is tried twice, wholly unknown and as a known collection
+// holding one unknown element, and the validators declared on list-nested,
+// set-nested and single-nested attributes are run on each case's value. Only
+// object attributes are descended into, so a collection nested inside a
+// collection element is not reached. Validators on primitive attributes and
+// plan modifiers are not run: they receive one typed value and cannot hit a
+// struct decode.
 func TestPlanTimeStepsTolerateUnknownBlocks(t *testing.T) {
 	ctx := context.Background()
 	p, ok := jamfprovider.New("test")().(interface {
@@ -109,10 +114,22 @@ func TestPlanTimeStepsTolerateUnknownBlocks(t *testing.T) {
 			name := meta.TypeName + "/" + target.String()
 			nullState := tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)}
 			emptyState := tfsdk.State{Schema: s, Raw: unknownBlockEmptyObject(ctx, s.Type())}
-			config, plan := unknownBlockValues(ctx, t, nullState, target, configurable(target))
-			reportUnknownBlockDiags(t, name, "ValidateConfig", runResourceValidation(ctx, r, tfsdk.Config{Schema: s, Raw: config}))
-			reportUnknownBlockDiags(t, name, "ModifyPlan (create)", runResourceModifyPlan(ctx, r, config, plan, nullState))
-			reportUnknownBlockDiags(t, name, "ModifyPlan (update)", runResourceModifyPlan(ctx, r, config, plan, emptyState))
+			shapes := []bool{false}
+			if unknownBlockHoldsObjects(ctx, s, target) {
+				shapes = append(shapes, true)
+			}
+			for _, element := range shapes {
+				label := name
+				if element {
+					cases++
+					label += " [one unknown element]"
+				}
+				config, plan := unknownBlockValues(ctx, t, nullState, target, configurable(target), element)
+				reportUnknownBlockDiags(t, label, "ValidateConfig", runResourceValidation(ctx, r, tfsdk.Config{Schema: s, Raw: config}))
+				reportUnknownBlockDiags(t, label, "attribute validators", runAttributeValidators(ctx, s, target, tfsdk.Config{Schema: s, Raw: config}))
+				reportUnknownBlockDiags(t, label, "ModifyPlan (create)", runResourceModifyPlan(ctx, r, config, plan, nullState))
+				reportUnknownBlockDiags(t, label, "ModifyPlan (update)", runResourceModifyPlan(ctx, r, config, plan, emptyState))
+			}
 		}
 	}
 
@@ -130,7 +147,7 @@ func TestPlanTimeStepsTolerateUnknownBlocks(t *testing.T) {
 			cases++
 			name := meta.TypeName + "/" + target.String()
 			base := tfsdk.State{Schema: s, Raw: tftypes.NewValue(s.Type().TerraformType(ctx), nil)}
-			config, _ := unknownBlockValues(ctx, t, base, target, true)
+			config, _ := unknownBlockValues(ctx, t, base, target, true, false)
 			reportUnknownBlockDiags(t, name, "action validation", runActionValidation(ctx, a, tfsdk.Config{Schema: s, Raw: config}))
 		}
 	}
@@ -229,14 +246,21 @@ func unknownBlockTargets(typ attr.Type, prefix path.Path, depth int) []path.Path
 // unknownBlockValues returns the configuration and plan for one case: an
 // object whose attributes are all null except target, which is unknown in the
 // plan and, when the attribute is configurable, in the configuration too.
-// schema carries the construct's schema.
-func unknownBlockValues(ctx context.Context, t *testing.T, schema tfsdk.State, target path.Path, configurable bool) (config, plan tftypes.Value) {
+// With element set, target is instead a known list or set holding one unknown
+// object element, the shape a configuration builds by listing one entry taken
+// from a value known only at apply. schema carries the construct's schema.
+func unknownBlockValues(ctx context.Context, t *testing.T, schema tfsdk.State, target path.Path, configurable, element bool) (config, plan tftypes.Value) {
 	t.Helper()
 	typ, diags := schema.Schema.TypeAtPath(ctx, target)
 	if diags.HasError() {
 		t.Fatalf("type at %s: %v", target, diags)
 	}
-	unknown, err := typ.ValueFromTerraform(ctx, tftypes.NewValue(typ.TerraformType(ctx), tftypes.UnknownValue))
+	raw := tftypes.NewValue(typ.TerraformType(ctx), tftypes.UnknownValue)
+	if element {
+		elementType := typ.(attr.TypeWithElementType).ElementType().TerraformType(ctx)
+		raw = tftypes.NewValue(typ.TerraformType(ctx), []tftypes.Value{tftypes.NewValue(elementType, tftypes.UnknownValue)})
+	}
+	unknown, err := typ.ValueFromTerraform(ctx, raw)
 	if err != nil {
 		t.Fatalf("unknown value at %s: %v", target, err)
 	}
@@ -260,6 +284,67 @@ func unknownBlockEmptyObject(ctx context.Context, typ attr.Type) tftypes.Value {
 		values[name] = tftypes.NewValue(attrType, nil)
 	}
 	return tftypes.NewValue(objectType, values)
+}
+
+// unknownBlockHoldsObjects reports whether target is a list or set whose
+// elements are objects, the collections a single unknown element can break.
+func unknownBlockHoldsObjects(ctx context.Context, s rschema.Schema, target path.Path) bool {
+	typ, diags := s.TypeAtPath(ctx, target)
+	if diags.HasError() {
+		return false
+	}
+	switch typ.TerraformType(ctx).(type) {
+	case tftypes.List, tftypes.Set:
+	default:
+		return false
+	}
+	collection, ok := typ.(attr.TypeWithElementType)
+	if !ok {
+		return false
+	}
+	_, objects := collection.ElementType().(attr.TypeWithAttributeTypes)
+	return objects
+}
+
+// runAttributeValidators runs the validators declared on the attribute at
+// target with the value config holds there, the way the framework does during
+// validation. ValidateConfig and ConfigValidators do not reach them, and an
+// attribute validator that converts the elements of its value into structs
+// fails on an unknown element the same way a whole-model decode does.
+func runAttributeValidators(ctx context.Context, s rschema.Schema, target path.Path, config tfsdk.Config) (diags diag.Diagnostics) {
+	defer recoverUnknownBlockPanic(&diags)
+	a, attrDiags := s.AttributeAtPath(ctx, target)
+	if attrDiags.HasError() {
+		return nil
+	}
+	var value attr.Value
+	if getDiags := config.GetAttribute(ctx, target, &value); getDiags.HasError() {
+		return nil
+	}
+	switch typed := a.(type) {
+	case rschema.ListNestedAttribute:
+		list, _ := value.(basetypes.ListValuable).ToListValue(ctx)
+		for _, v := range typed.Validators {
+			resp := &validator.ListResponse{}
+			v.ValidateList(ctx, validator.ListRequest{Path: target, Config: config, ConfigValue: list}, resp)
+			diags.Append(resp.Diagnostics...)
+		}
+	case rschema.SetNestedAttribute:
+		set, _ := value.(basetypes.SetValuable).ToSetValue(ctx)
+		for _, v := range typed.Validators {
+			resp := &validator.SetResponse{}
+			v.ValidateSet(ctx, validator.SetRequest{Path: target, Config: config, ConfigValue: set}, resp)
+			diags.Append(resp.Diagnostics...)
+		}
+	case rschema.SingleNestedAttribute:
+		object, _ := value.(basetypes.ObjectValuable).ToObjectValue(ctx)
+		for _, v := range typed.Validators {
+			resp := &validator.ObjectResponse{}
+			v.ValidateObject(ctx, validator.ObjectRequest{Path: target, Config: config, ConfigValue: object}, resp)
+			diags.Append(resp.Diagnostics...)
+		}
+	}
+	return diags
 }
 
 // runResourceValidation runs the resource's ValidateConfig and every one of its
