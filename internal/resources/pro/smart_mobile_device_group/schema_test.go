@@ -13,10 +13,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 // resourceSchema builds the resource schema once for the assertions below.
@@ -80,25 +80,13 @@ func TestResource_Schema_NameIsRequired(t *testing.T) {
 	}
 }
 
-func TestResource_Schema_OptionalComputedWithSiteDefault(t *testing.T) {
+func TestResource_Schema_OptionalComputed(t *testing.T) {
 	s := resourceSchema(t)
 	for _, name := range []string{"description", "site_id"} {
 		a := s.Attributes[name]
 		if !a.IsOptional() || !a.IsComputed() {
 			t.Errorf("%q must be optional+computed", name)
 		}
-	}
-	site, ok := s.Attributes["site_id"].(resourceschema.StringAttribute)
-	if !ok {
-		t.Fatalf("site_id should be a StringAttribute, got %T", s.Attributes["site_id"])
-	}
-	if site.Default == nil {
-		t.Fatal("site_id must carry a default")
-	}
-	var defaultResp defaults.StringResponse
-	site.Default.DefaultString(context.Background(), defaults.StringRequest{}, &defaultResp)
-	if defaultResp.PlanValue.ValueString() != progroups.NoSiteID {
-		t.Errorf("site_id default must be the no-site sentinel %q, got %q", progroups.NoSiteID, defaultResp.PlanValue.ValueString())
 	}
 }
 
@@ -270,4 +258,14 @@ func TestListResource_Schema(t *testing.T) {
 	if _, ok := resp.Schema.Attributes["filter"]; !ok {
 		t.Error("list schema missing filter attribute")
 	}
+}
+
+// TestSiteIDOmittedKeepsStoredValue pins the omit-keeps contract on site_id
+// (the issue #610 class): importing an object that belongs to a site, with a
+// configuration that leaves site_id out, must not plan a move to no site, and
+// a create that leaves it out still lands in no site.
+func TestSiteIDOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewSmartMobileDeviceGroupResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.String(t, resp.Schema, "site_id", "7")
 }

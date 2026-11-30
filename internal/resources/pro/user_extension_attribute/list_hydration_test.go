@@ -14,10 +14,12 @@ import (
 
 // TestListHydration_UserExtensionAttributeResourceModel guards the list resource's config-generation path
 // (#520): every block and collection the wire carries must come back populated
-// from an empty model, or the generated configuration silently drops it.
+// from an empty model, or the generated configuration silently drops it. The
+// input type is set to Pop-up Menu, the one type whose choices are read.
 func TestListHydration_UserExtensionAttributeResourceModel(t *testing.T) {
 	w := &proclassic.UserExtensionAttribute{}
 	listhydration.Fill(w)
+	w.InputType.Type = new(inputTypePopupMenu)
 	state := &UserExtensionAttributeResourceModel{}
 	ctx := context.Background()
 	assignUserExtensionAttributeResourceModel(ctx, state, w)

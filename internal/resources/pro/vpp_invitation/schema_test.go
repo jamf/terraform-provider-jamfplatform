@@ -10,6 +10,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 const wantTypeName = "jamfplatform_pro_vpp_invitation"
@@ -91,4 +93,16 @@ func TestListResource_Schema(t *testing.T) {
 	if _, ok := resp.Schema.Attributes["filter"]; !ok {
 		t.Error("list schema missing filter")
 	}
+}
+
+// TestAutoRegisterOmittedKeepsStoredValue pins issue #610: importing an
+// invitation stored with auto_register_managed_users = false, with a
+// configuration that leaves the attribute out, must not plan false -> true. A
+// create that leaves it out plans no value, and Jamf Pro stores true (probed
+// 2026-11-30 on a location with automatic registration enabled), the value the
+// removed schema default used to send.
+func TestAutoRegisterOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewVPPInvitationResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.Bool(t, resp.Schema, "auto_register_managed_users", false)
 }

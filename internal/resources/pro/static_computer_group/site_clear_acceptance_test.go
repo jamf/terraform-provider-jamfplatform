@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers"
@@ -48,5 +50,74 @@ func TestAccResource_ProStaticComputerGroup_SiteClear(t *testing.T) {
 		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
 		CheckDestroy:             testAccCheckStaticComputerGroupDestroy(t),
 		Steps:                    testhelpers.SiteClearSteps("static-computer-grou", suffix, addr, "site_id", config, live),
+	})
+}
+
+// TestAccResource_ProStaticComputerGroup_SiteKeptWhenOmitted proves the
+// omit-keeps contract on site_id (the issue #610 class) on the server. A group
+// created in a site keeps it when the configuration stops declaring site_id:
+// the plan is empty and Jamf Pro still holds the site. An import with a
+// configuration that leaves site_id out plans no change, where the removed
+// schema default planned a move to no site. The site is minted by the
+// configuration, because the estate holds none.
+func TestAccResource_ProStaticComputerGroup_SiteKeptWhenOmitted(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-static-computer-group-sitekept-" + suffix
+	c := pro.New(testhelpers.NewAcceptanceClient(t))
+	const addr = "jamfplatform_pro_static_computer_group.test"
+	const siteAddr = "jamfplatform_pro_site.test"
+
+	minimal := fmt.Sprintf(`
+resource "jamfplatform_pro_site" "test" {
+  name = "%[1]s-site"
+}
+
+resource "jamfplatform_pro_static_computer_group" "test" {
+  name = %[1]q
+}
+`, name)
+	liveSiteIsFixture := func(s *terraform.State) error {
+		siteRS, ok := s.RootModule().Resources[siteAddr]
+		if !ok {
+			return fmt.Errorf("%s not found in state", siteAddr)
+		}
+		return testhelpers.CheckLiveObject(addr,
+			func(ctx context.Context, id string) (*pro.StaticComputerGroup, error) {
+				return c.GetStaticComputerGroupV3(ctx, id)
+			},
+			func(o *pro.StaticComputerGroup) error {
+				return testhelpers.RequireEqual("site", siteRS.Primary.ID, testhelpers.Deref(o.SiteID))
+			})(s)
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckStaticComputerGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: configSiteScoped(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair(addr, "site_id", siteAddr, "id"),
+					liveSiteIsFixture,
+				),
+			},
+			{
+				Config: minimal,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrPair(addr, "site_id", siteAddr, "id"),
+					liveSiteIsFixture,
+				),
+			},
+			{
+				Config:          minimal,
+				ResourceName:    addr,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+			},
+		},
 	})
 }

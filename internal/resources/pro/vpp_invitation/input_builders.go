@@ -31,6 +31,13 @@ import (
 // patchexternalsources), on each of which an empty element is accepted and
 // clears wherever the active mode does not require the field. require_login
 // stays omit-when-null: a boolean's clear token cannot be assumed unprobed.
+// auto_register_managed_users is Optional+Computed with UseStateForUnknown and
+// no schema default (issue #610): on update an omitted value carries the stored
+// one, and a create that omits it is Unknown and left out, so Jamf Pro applies
+// its own default. That default is true on a location with automatic
+// registration enabled (probed 2026-11-30, location 3 of the tenant sandbox),
+// the value the removed schema default used to send; on a location without it
+// the stored default was not probed, because the sandbox holds no such location.
 // Scope follows per-category granular ownership: only declared categories are
 // emitted (see buildScope). A nil Scope omits <scope> entirely and leaves the
 // server's scope untouched.

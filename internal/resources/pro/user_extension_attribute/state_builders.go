@@ -35,9 +35,9 @@ func assignUserExtensionAttributeResourceModel(ctx context.Context, state *UserE
 		state.DataType = helpers.StringPointerValueOrNull(ea.DataType)
 	}
 
-	inputType, popupChoices := flattenInputType(ctx, ea.InputType)
+	inputType, _ := flattenInputType(ctx, ea.InputType)
 	state.InputType = inputType
-	choices, choicesDiags := popupChoices()
+	choices, choicesDiags := flattenResourcePopupChoices(ctx, ea.InputType)
 	diags.Append(choicesDiags...)
 	if diags.HasError() {
 		return diags
@@ -45,6 +45,25 @@ func assignUserExtensionAttributeResourceModel(ctx context.Context, state *UserE
 	state.PopupMenuChoices = choices
 
 	return diags
+}
+
+// flattenResourcePopupChoices is the resource's reading of the stored choices,
+// keyed on the input type the way the computer extension attribute's is. A Pop-up
+// Menu attribute with no choices reads as an empty list rather than null, so a
+// configured `[]` (the clear) reads back as written instead of failing the apply
+// with "Provider produced inconsistent result after apply". Any other input type
+// has no choices and reads as null, which popupChoicesPlanModifier predicts for
+// a change away from Pop-up Menu. The data source keeps flattenInputType, where
+// an empty list and null mean the same thing.
+func flattenResourcePopupChoices(ctx context.Context, it *proclassic.UserExtensionAttributeInputType) (types.List, diag.Diagnostics) {
+	if it == nil || helpers.DerefString(it.Type) != inputTypePopupMenu {
+		return types.ListNull(types.StringType), nil
+	}
+	choices := []string{}
+	if it.PopupChoices != nil && it.PopupChoices.Choice != nil {
+		choices = *it.PopupChoices.Choice
+	}
+	return types.ListValueFrom(ctx, types.StringType, choices)
 }
 
 // assignUserExtensionAttributeDataSourceModel populates a data source model.
