@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 )
@@ -157,17 +158,24 @@ func (v ipsecSourceAddressesValidator) MarkdownDescription(ctx context.Context) 
 }
 
 // ValidateResource implements resource.ConfigValidator.
+//
+// It reads the two attributes it compares, never the whole configuration: the
+// model holds `ipsec` and `contact` as struct pointers, so a wholly unknown
+// block failed a whole-configuration decode, and with it the plan. An unknown
+// `ipsec` defers, since the gateway's form is not settled yet.
 func (v ipsecSourceAddressesValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var config GatewayResourceModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
+	var ipsec types.Object
+	var addresses types.Set
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("ipsec"), &ipsec)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("ipsec_source_ip_addresses"), &addresses)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if config.IPSecSourceIPAddresses.IsUnknown() {
+	if addresses.IsUnknown() || ipsec.IsUnknown() {
 		return
 	}
-	if config.IPSec != nil {
-		if config.IPSecSourceIPAddresses.IsNull() {
+	if !ipsec.IsNull() {
+		if addresses.IsNull() {
 			resp.Diagnostics.AddAttributeError(
 				path.Root("ipsec_source_ip_addresses"),
 				"An IPsec gateway needs source addresses",
@@ -178,7 +186,7 @@ func (v ipsecSourceAddressesValidator) ValidateResource(ctx context.Context, req
 		}
 		return
 	}
-	if config.IPSecSourceIPAddresses.IsNull() {
+	if addresses.IsNull() {
 		return
 	}
 	resp.Diagnostics.AddAttributeError(

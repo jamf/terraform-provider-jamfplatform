@@ -166,10 +166,17 @@ func (v eachMappingHasAnAddressValidator) MarkdownDescription(ctx context.Contex
 	return v.Description(ctx)
 }
 
-// ValidateSet implements validator.Set.
+// ValidateSet implements validator.Set. A mapping that is itself unknown,
+// such as one taken from a value known only at apply, defers the whole set:
+// its elements cannot be read into MappingModel until it is known.
 func (v eachMappingHasAnAddressValidator) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
+	}
+	for _, element := range req.ConfigValue.Elements() {
+		if element.IsNull() || element.IsUnknown() {
+			return
+		}
 	}
 
 	var mappings []MappingModel

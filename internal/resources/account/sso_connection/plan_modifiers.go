@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
@@ -49,7 +50,8 @@ func (r *ConnectionResource) ModifyPlan(ctx context.Context, req resource.Modify
 	}
 
 	var plan, state ConnectionResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	known := tfsdk.Plan{Schema: req.Plan.Schema, Raw: withUnknownAttributesNulled(req.Plan.Raw)}
+	resp.Diagnostics.Append(known.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -61,6 +63,41 @@ func (r *ConnectionResource) ModifyPlan(ctx context.Context, req resource.Modify
 		}
 		resp.RequiresReplace.Append(changed)
 	}
+}
+
+// withUnknownAttributesNulled returns the plan object with every top-level
+// attribute that is not fully known replaced by a null of its type.
+//
+// ModifyPlan decodes the plan into ConnectionResourceModel, which holds the four
+// settings blocks and the group filter as struct pointers and the two product
+// collections as struct slices. None of those can carry an unknown value, so a
+// block taken whole from another resource's attribute before that resource
+// exists failed the decode, and with it the plan, with an error blaming the
+// provider. Nulling such an attribute before the decode changes no decision:
+// plannedAttributeIsFullyKnown already excludes every attribute that is not
+// fully known from replacement, so the value decoded for it is never used. A
+// fully known plan is returned unchanged. An object that cannot be read as one
+// is returned as it is, for the decode to report.
+//
+// The attributes are copied into a new map because As hands back the value's
+// own map, and writing into it would rewrite the plan that
+// plannedAttributeIsFullyKnown reads afterwards.
+func withUnknownAttributesNulled(raw tftypes.Value) tftypes.Value {
+	if raw.IsNull() || !raw.IsKnown() {
+		return raw
+	}
+	var object map[string]tftypes.Value
+	if err := raw.As(&object); err != nil {
+		return raw
+	}
+	nulled := make(map[string]tftypes.Value, len(object))
+	for name, value := range object {
+		if !value.IsFullyKnown() {
+			value = tftypes.NewValue(value.Type(), nil)
+		}
+		nulled[name] = value
+	}
+	return tftypes.NewValue(raw.Type(), nulled)
 }
 
 // plannedAttributeIsFullyKnown reports whether the plan holds a settled value for

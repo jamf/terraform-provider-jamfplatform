@@ -28,18 +28,22 @@ func (v emailModeRequiresFieldsValidator) MarkdownDescription(ctx context.Contex
 	return v.Description(ctx)
 }
 
+// ValidateResource reads distribution_method and the four fields it requires,
+// never the whole configuration: the model holds `scope` as a struct pointer,
+// so a wholly unknown scope failed a whole-configuration decode, and with it
+// the plan.
 func (v emailModeRequiresFieldsValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var cfg VPPInvitationResourceModel
-	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	var distributionMethod types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("distribution_method"), &distributionMethod)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	// Only enforce when distribution_method is known and equals "Send emails".
-	if cfg.DistributionMethod.IsNull() || cfg.DistributionMethod.IsUnknown() {
+	if distributionMethod.IsNull() || distributionMethod.IsUnknown() {
 		return
 	}
-	if cfg.DistributionMethod.ValueString() != distributionMethodSendEmails {
+	if distributionMethod.ValueString() != distributionMethodSendEmails {
 		return
 	}
 
@@ -47,10 +51,16 @@ func (v emailModeRequiresFieldsValidator) ValidateResource(ctx context.Context, 
 		val  types.String
 		name string
 	}{
-		{cfg.SenderName, "sender_name"},
-		{cfg.SenderEmailAddress, "sender_email_address"},
-		{cfg.Subject, "subject"},
-		{cfg.Message, "message"},
+		{name: "sender_name"},
+		{name: "sender_email_address"},
+		{name: "subject"},
+		{name: "message"},
+	}
+	for i := range required {
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(required[i].name), &required[i].val)...)
+	}
+	if resp.Diagnostics.HasError() {
+		return
 	}
 	for _, r := range required {
 		// Unknown (interpolated, not-yet-known) values cannot be validated at

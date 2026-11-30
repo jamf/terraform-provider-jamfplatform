@@ -629,6 +629,11 @@ func (r *PolicyResource) ConfigValidators(context.Context) []resource.ConfigVali
 // plan error instead of the apply-time 409 ("Problem matching limitation user
 // group"). Best-effort: search errors / unconfigured LDAP downgrade to a
 // warning. No-op on destroy and when no scope groups are declared.
+//
+// The group sets are read one at a time rather than by decoding the whole plan,
+// so a wholly unknown block, such as `scope` built from another resource's
+// attribute, cannot fail the plan
+// (scope.ValidatePlannedDirectoryServiceUserGroupNames).
 func (r *PolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.reportNameCollision(ctx, req, resp)
 	r.reportScopeImpact(ctx, req, resp)
@@ -640,24 +645,7 @@ func (r *PolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 	if r.ldapSearcher == nil || req.Plan.Raw.IsNull() {
 		return
 	}
-	var plan PolicyResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Scope == nil {
-		return
-	}
-	scopeRoot := path.Root("scope")
-	if plan.Scope.Limitations != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Limitations.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("limitations").AtName("directory_service_user_group_names"),
-		)...)
-	}
-	if plan.Scope.Exclusions != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Exclusions.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("exclusions").AtName("directory_service_user_group_names"),
-		)...)
-	}
+	resp.Diagnostics.Append(scope.ValidatePlannedDirectoryServiceUserGroupNames(ctx, r.ldapSearcher, req.Plan, path.Root("scope"))...)
 }
 
 // reportScopeImpact emits the plan-time impact alert for a scope change. A policy

@@ -157,6 +157,12 @@ func TestEachMappingHasAnAddress(t *testing.T) {
 		"unknown addresses defer": {
 			value: mappingSet(t, mappingObject(t, "h.example.com", types.SetUnknown(types.StringType), nullSet)),
 		},
+		"unknown mapping defers": {
+			value: mappingSet(t,
+				mappingObject(t, "i.example.com", addressSet(t, "10.0.0.1"), nullSet),
+				types.ObjectUnknown(mappingObjectType.AttrTypes),
+			),
+		},
 	}
 
 	for name, tc := range cases {
