@@ -12,17 +12,24 @@ import (
 )
 
 // DeviceGroupResourceModel represents the Terraform resource model for a Jamf device group.
+//
+// Criteria is a types.List of deviceGroupCriterionObjectType rather than a Go
+// slice because the attribute is Optional+Computed: a create that omits it plans
+// it unknown, and a slice cannot hold an unknown (STYLE_GUIDE §Computed nested
+// collections). deviceGroupCriteriaModels, deviceGroupCriteriaListValue and
+// rewriteCriteria convert at the edges, so the criterion helpers keep taking
+// slices.
 type DeviceGroupResourceModel struct {
-	ID          types.String               `tfsdk:"id"`
-	JamfProID   types.String               `tfsdk:"jamf_pro_id"`
-	Name        types.String               `tfsdk:"name"`
-	Description types.String               `tfsdk:"description"`
-	DeviceType  types.String               `tfsdk:"device_type"`
-	GroupType   types.String               `tfsdk:"group_type"`
-	Criteria    []DeviceGroupCriteriaModel `tfsdk:"criteria"`
-	Members     types.Set                  `tfsdk:"members"`
-	MemberCount types.Int64                `tfsdk:"member_count"`
-	Timeouts    resourceTimeouts.Value     `tfsdk:"timeouts"`
+	ID          types.String           `tfsdk:"id"`
+	JamfProID   types.String           `tfsdk:"jamf_pro_id"`
+	Name        types.String           `tfsdk:"name"`
+	Description types.String           `tfsdk:"description"`
+	DeviceType  types.String           `tfsdk:"device_type"`
+	GroupType   types.String           `tfsdk:"group_type"`
+	Criteria    types.List             `tfsdk:"criteria"`
+	Members     types.Set              `tfsdk:"members"`
+	MemberCount types.Int64            `tfsdk:"member_count"`
+	Timeouts    resourceTimeouts.Value `tfsdk:"timeouts"`
 }
 
 // DeviceGroupCriteriaModel represents a smart group criterion definition.

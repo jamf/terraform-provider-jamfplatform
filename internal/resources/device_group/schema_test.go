@@ -11,6 +11,8 @@ import (
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
 // --- Resource ---
@@ -110,6 +112,35 @@ func TestDeviceGroupResource_SchemaAttributes(t *testing.T) {
 		if _, ok := nested.NestedObject.Attributes[name]; !ok {
 			t.Errorf("criteria nested object missing attribute %q", name)
 		}
+	}
+	if got := nested.NestedObject.Type().(types.ObjectType); !got.Equal(deviceGroupCriterionObjectType) {
+		t.Errorf("the criteria element type must match deviceGroupCriterionObjectType, got %s", got)
+	}
+}
+
+// TestDeviceGroupResource_CriteriaOmittedRetains pins the contract of issue
+// #603: omitting criteria keeps what Jamf holds and `criteria = []` clears them.
+// That needs Optional+Computed with a modifier that carries the stored list into
+// the plan, null included, and no minimum size, since `[]` is the clear.
+func TestDeviceGroupResource_CriteriaOmittedRetains(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewDeviceGroupResource().(*DeviceGroupResource).Schema(context.Background(), resource.SchemaRequest{}, &resp)
+
+	c, ok := resp.Schema.Attributes["criteria"].(resourceschema.ListNestedAttribute)
+	if !ok {
+		t.Fatal("criteria should be a ListNestedAttribute")
+	}
+	if !c.IsOptional() || !c.IsComputed() {
+		t.Errorf("criteria must be optional and computed, got optional=%v computed=%v", c.IsOptional(), c.IsComputed())
+	}
+	if len(c.Validators) != 0 {
+		t.Errorf("criteria must accept an empty list, got %d validators", len(c.Validators))
+	}
+	if len(c.PlanModifiers) != 1 {
+		t.Fatalf("criteria must carry exactly one plan modifier, got %d", len(c.PlanModifiers))
+	}
+	if got, want := c.PlanModifiers[0].Description(t.Context()), listplanmodifier.UseStateForUnknown().Description(t.Context()); got != want {
+		t.Errorf("criteria must carry UseStateForUnknown, got %q", got)
 	}
 }
 

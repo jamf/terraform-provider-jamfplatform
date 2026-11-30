@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
 )
@@ -101,17 +102,27 @@ func TestResource_Schema_OptionalComputedWithSiteDefault(t *testing.T) {
 	}
 }
 
-func TestResource_Schema_CriteriaIsAnOptionalList(t *testing.T) {
+// TestResource_Schema_CriteriaOmittedRetains pins the contract of issue #602:
+// omitting criteria keeps what Jamf Pro holds and `criteria = []` clears them.
+// That needs Optional+Computed with a modifier that carries the stored list
+// into the plan, null included, and no minimum size, since `[]` is the clear.
+func TestResource_Schema_CriteriaOmittedRetains(t *testing.T) {
 	s := resourceSchema(t)
 	criteriaAttr, ok := s.Attributes["criteria"].(resourceschema.ListNestedAttribute)
 	if !ok {
 		t.Fatalf("criteria should be a ListNestedAttribute, got %T", s.Attributes["criteria"])
 	}
-	if !criteriaAttr.IsOptional() {
-		t.Error("criteria must be optional")
+	if !criteriaAttr.IsOptional() || !criteriaAttr.IsComputed() {
+		t.Errorf("criteria must be optional and computed, got optional=%v computed=%v", criteriaAttr.IsOptional(), criteriaAttr.IsComputed())
 	}
-	if criteriaAttr.IsComputed() {
-		t.Error("criteria must not be computed: an omitted list is an empty criteria set, not a server-filled one")
+	if len(criteriaAttr.Validators) != 0 {
+		t.Errorf("criteria must accept an empty list, got %d validators", len(criteriaAttr.Validators))
+	}
+	if len(criteriaAttr.PlanModifiers) != 1 {
+		t.Fatalf("criteria must carry exactly one plan modifier, got %d", len(criteriaAttr.PlanModifiers))
+	}
+	if got, want := criteriaAttr.PlanModifiers[0].Description(t.Context()), listplanmodifier.UseStateForUnknown().Description(t.Context()); got != want {
+		t.Errorf("criteria must carry UseStateForUnknown, got %q", got)
 	}
 	for _, name := range []string{"priority", "name", "search_type", "value", "and_or", "has_opening_parenthesis", "has_closing_parenthesis"} {
 		if _, ok := criteriaAttr.NestedObject.Attributes[name]; !ok {

@@ -4,6 +4,9 @@
 package smart_computer_group
 
 import (
+	"context"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
@@ -12,8 +15,8 @@ import (
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
 )
 
-// assignSmartComputerGroupResourceModel folds a group response into the resource
-// model.
+// assignSmartComputerGroupScalars folds a group response's name, description and
+// site into the resource model.
 //
 // Neither identifier is touched. The response carries no id at all, so id and
 // platform_id are the caller's to set: the create takes them from the create
@@ -24,14 +27,33 @@ import (
 // whitespace removed (issue #510); v3 stores it verbatim, so the primary path is
 // unaffected. Description is written through PATCH /pro/v2/groups, which also
 // stores verbatim, and is assigned from the wire as before.
-func assignSmartComputerGroupResourceModel(state *SmartComputerGroupResourceModel, got *pro.SmartComputerGroupV3) {
+func assignSmartComputerGroupScalars(state *SmartComputerGroupResourceModel, got *pro.SmartComputerGroupV3) {
 	if got == nil {
 		return
 	}
 	state.Name = helpers.StringValueTrimmed(got.Name, state.Name)
 	state.Description = types.StringValue(helpers.DerefString(got.Description))
 	state.SiteID = progroups.SiteIDForState(got.SiteID)
-	state.Criteria = criteria.FlattenComputerSmartGroupCriteria(got.Criteria)
+}
+
+// assignSmartComputerGroupResourceModel folds a group response into the resource
+// model: the scalars as assignSmartComputerGroupScalars maps them, and stored as
+// the criteria.
+//
+// stored is the response's criteria after whatever the caller does to them
+// (restoring an authored directory-service group name, say), which is why it is
+// a parameter rather than flattened here. The criteria list keeps the model's
+// own spelling of "no criteria" through criteria.CriteriaStateValue, so an
+// authored `criteria = []` settles as an empty list and an omitted attribute on
+// a group with none settles as null.
+func assignSmartComputerGroupResourceModel(ctx context.Context, state *SmartComputerGroupResourceModel, got *pro.SmartComputerGroupV3, stored []criteria.CriterionModel) diag.Diagnostics {
+	if got == nil {
+		return nil
+	}
+	assignSmartComputerGroupScalars(state, got)
+	list, diags := criteria.CriteriaStateValue(ctx, stored, state.Criteria)
+	state.Criteria = list
+	return diags
 }
 
 // writtenSmartComputerGroupState is the state to record for a group that was
@@ -39,29 +61,30 @@ func assignSmartComputerGroupResourceModel(state *SmartComputerGroupResourceMode
 //
 // It has to hold no unknown value anywhere, because an unknown cannot be
 // written to state, and the plan carries one for every Computed attribute
-// nothing has filled in yet. Two can reach here, and both resolve to what the
+// nothing has filled in yet. Three can reach here, and all resolve to what the
 // write itself sent: an unset description is the empty string Jamf Pro stores
-// for a group without one, and an unset criterion priority is the criterion's
-// position in the list, which is what the shared builder emitted. The
+// for a group without one, an unset criterion priority is the criterion's
+// position in the list, which is what the shared builder emitted, and an unset
+// criteria list is the empty one the write sent, recorded as null. The
 // identifiers are already known — a create that got this far has both — and
 // every other attribute is either configured or carries a schema default.
 //
-// A null criteria list stays null. Writing an empty list instead would disagree
-// with a plan that declared no criteria and fail the apply a second time.
-func writtenSmartComputerGroupState(plan SmartComputerGroupResourceModel) SmartComputerGroupResourceModel {
+// recorded is the criteria the write sent, back in the form they were
+// authored. A null or unknown criteria list stays null, and an authored empty
+// list stays empty, because state disagreeing with the plan fails the apply a
+// second time.
+func writtenSmartComputerGroupState(ctx context.Context, plan SmartComputerGroupResourceModel, recorded []criteria.CriterionModel) (SmartComputerGroupResourceModel, diag.Diagnostics) {
 	plan.Description = types.StringValue(descriptionForWrite(plan.Description))
-	if plan.Criteria == nil {
-		return plan
-	}
-	recorded := make([]criteria.CriterionModel, len(plan.Criteria))
-	copy(recorded, plan.Criteria)
-	for i := range recorded {
-		if recorded[i].Priority.IsNull() || recorded[i].Priority.IsUnknown() {
-			recorded[i].Priority = types.Int64Value(int64(i))
+	filled := make([]criteria.CriterionModel, len(recorded))
+	copy(filled, recorded)
+	for i := range filled {
+		if filled[i].Priority.IsNull() || filled[i].Priority.IsUnknown() {
+			filled[i].Priority = types.Int64Value(int64(i))
 		}
 	}
-	plan.Criteria = recorded
-	return plan
+	list, diags := criteria.CriteriaStateValue(ctx, filled, plan.Criteria)
+	plan.Criteria = list
+	return plan, diags
 }
 
 // assignSmartComputerGroupDataSourceModel folds a group response into the
@@ -96,26 +119,39 @@ func searchResultModel(item pro.SmartComputerGroupSearch, platformIDs map[string
 // update carries the planned name, description, site and criteria, the settled
 // test progroups.ReadBackAfterWrite needs to outlast Jamf Pro 11.32.0's
 // one-write-behind read. It flattens into a copy of plan, so it compares
-// exactly what Terraform will.
-func smartComputerGroupReflectsPlan(plan SmartComputerGroupResourceModel, got *pro.SmartComputerGroupV3) bool {
+// exactly what Terraform will. written is the criteria the write sent, in wire
+// form.
+//
+// A read holding fewer criteria than written never settles here, so the loop
+// runs to its bound before missingCriteria reports the shortfall. It cannot
+// settle early on a short count: on 11.32.0 the stale first read after an
+// update that adds criteria is short in exactly the same way, and settling on
+// it would report criteria Jamf Pro is about to store.
+func smartComputerGroupReflectsPlan(plan SmartComputerGroupResourceModel, written []criteria.CriterionModel, got *pro.SmartComputerGroupV3) bool {
+	if got == nil {
+		return false
+	}
 	read := plan
-	assignSmartComputerGroupResourceModel(&read, got)
+	assignSmartComputerGroupScalars(&read, got)
 	return progroups.PlannedValueReflected(plan.Name, read.Name) &&
 		progroups.PlannedValueReflected(plan.Description, read.Description) &&
 		progroups.PlannedValueReflected(plan.SiteID, read.SiteID) &&
-		criteriaReflectPlan(plan.Criteria, read.Criteria)
+		criteriaReflectPlan(written, criteria.FlattenComputerSmartGroupCriteria(got.Criteria))
 }
 
 // fallbackWriteReflectsPlan is smartComputerGroupReflectsPlan without the
 // description, which the classic fallback write cannot carry: it reports
 // whether that write is readable, so the description patch that follows it
 // does not write back the group as it was before.
-func fallbackWriteReflectsPlan(plan SmartComputerGroupResourceModel, got *pro.SmartComputerGroupV3) bool {
+func fallbackWriteReflectsPlan(plan SmartComputerGroupResourceModel, written []criteria.CriterionModel, got *pro.SmartComputerGroupV3) bool {
+	if got == nil {
+		return false
+	}
 	read := plan
-	assignSmartComputerGroupResourceModel(&read, got)
+	assignSmartComputerGroupScalars(&read, got)
 	return progroups.PlannedValueReflected(plan.Name, read.Name) &&
 		progroups.PlannedValueReflected(plan.SiteID, read.SiteID) &&
-		criteriaReflectPlan(plan.Criteria, read.Criteria)
+		criteriaReflectPlan(written, criteria.FlattenComputerSmartGroupCriteria(got.Criteria))
 }
 
 // criteriaReflectPlan is PlannedValueReflected over every field of every

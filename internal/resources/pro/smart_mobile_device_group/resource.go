@@ -66,6 +66,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -201,10 +202,14 @@ func (r *SmartMobileDeviceGroupResource) Schema(ctx context.Context, req resourc
 				},
 			},
 			"criteria": schema.ListNestedAttribute{
-				MarkdownDescription: "Criteria that decide who is in the group. Order is significant: Jamf Pro reads the list from first entry to last, each entry joining the one before it, and `has_opening_parenthesis` / `has_closing_parenthesis` bracket them. Leave the list out to store a group with no criteria.",
+				MarkdownDescription: "Criteria that decide who is in the group. Order is significant: Jamf Pro reads the list from first entry to last, each entry joining the one before it, and `has_opening_parenthesis` / `has_closing_parenthesis` bracket them. Omitting the attribute leaves any existing criteria untouched; they are not cleared on an unrelated update. Set it to `[]` to remove all criteria, which makes the group match every mobile device.",
 				Optional:            true,
+				Computed:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: criteria.CriterionAttributes(criteria.Operators),
+				},
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"timeouts": timeouts.Attributes(ctx, timeouts.Opts{

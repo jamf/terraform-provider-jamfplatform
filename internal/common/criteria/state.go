@@ -64,6 +64,25 @@ func CriteriaListValue(ctx context.Context, models []CriterionModel) (types.List
 	return types.ListValueFrom(ctx, CriterionObjectType(), models)
 }
 
+// CriteriaStateValue converts criteria read back from Jamf Pro into the state
+// value of an Optional+Computed `criteria` list, keeping the spelling of "no
+// criteria" that target already holds.
+//
+// Jamf Pro reports a group with no criteria the same way whether the
+// configuration wrote `criteria = []` or left the attribute out, so the read
+// alone cannot choose between an empty list and null. target can. A known
+// target, empty or not, is a list a configuration or an earlier apply settled
+// on, so an empty read stays an empty list and `criteria = []` converges. A null
+// or unknown target (an omitted attribute on create, an import, a group that has
+// never had criteria) stays null, so state written while the attribute was
+// Optional-only does not change on the first refresh after it became Computed.
+func CriteriaStateValue(ctx context.Context, models []CriterionModel, target types.List) (types.List, diag.Diagnostics) {
+	if len(models) == 0 && (target.IsNull() || target.IsUnknown()) {
+		return types.ListNull(CriterionObjectType()), nil
+	}
+	return CriteriaListValue(ctx, models)
+}
+
 // CriteriaModelsFromList decodes a types.List `criteria` attribute into criterion
 // models, returning nil when the list is null or unknown (so the input builder
 // emits an empty criteria array — the full-replace clear).

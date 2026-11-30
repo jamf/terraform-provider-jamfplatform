@@ -31,9 +31,14 @@ import (
 //
 // groupId is left unset. The create allocates it and the update takes it in the
 // path, so a body carrying it would either be ignored or invite a mismatch.
-func buildSmartMobileDeviceGroupInput(plan SmartMobileDeviceGroupResourceModel) *pro.SmartGroupAssignmentV2 {
+//
+// written is the planned criteria already decoded and resolved. It is the whole
+// list even when the configuration omits the attribute, because the plan
+// modifier carries the stored criteria into the plan, and since the write
+// replaces the list, sending them back is what leaves them in place.
+func buildSmartMobileDeviceGroupInput(plan SmartMobileDeviceGroupResourceModel, written []criteria.CriterionModel) *pro.SmartGroupAssignmentV2 {
 	description := descriptionForWrite(plan.Description)
-	groupCriteria := criteria.BuildMobileDeviceSmartGroupCriteria(plan.Criteria)
+	groupCriteria := criteria.BuildMobileDeviceSmartGroupCriteria(written)
 
 	return &pro.SmartGroupAssignmentV2{
 		GroupName:        plan.Name.ValueString(),
@@ -76,10 +81,13 @@ func descriptionForWrite(planned types.String) string {
 // One type serves both the create and the update, unlike the computer interface,
 // which has a separate create shape. Its fields are all pointers, so every one
 // of them is emitted by being set rather than by being non-zero.
-func buildClassicSmartMobileDeviceGroupInput(plan SmartMobileDeviceGroupResourceModel) *proclassic.MobileDeviceGroup {
+//
+// written is the same decoded and resolved list buildSmartMobileDeviceGroupInput
+// takes, so both paths send identical criteria.
+func buildClassicSmartMobileDeviceGroupInput(plan SmartMobileDeviceGroupResourceModel, written []criteria.CriterionModel) *proclassic.MobileDeviceGroup {
 	name := plan.Name.ValueString()
 	isSmart := true
-	built := criteria.BuildCriterionSlice(plan.Criteria)
+	built := criteria.BuildCriterionSlice(written)
 
 	return &proclassic.MobileDeviceGroup{
 		Name:     &name,

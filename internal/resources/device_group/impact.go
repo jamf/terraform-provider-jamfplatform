@@ -8,6 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/impact"
 )
@@ -78,7 +79,7 @@ func (r *DeviceGroupResource) reportMembershipImpact(ctx context.Context, req re
 	smart := subject.GroupType.ValueString() == groupTypeSmart
 	if smart {
 		m.Undetermined = impact.CriteriaUndetermined
-		m.Changed = criteriaDiffer(plan.Criteria, state.Criteria)
+		m.Changed = criteriaListsDiffer(ctx, plan.Criteria, state.Criteria)
 	} else {
 		// A null members set means "leave membership as it is", not "no members" —
 		// so it must not be read as a planned membership of zero.
@@ -124,6 +125,22 @@ func groupLabel(m DeviceGroupResourceModel) string {
 		scope = "mobile device"
 	}
 	return kind + " " + scope + " group"
+}
+
+// criteriaListsDiffer is criteriaDiffer over the model's criteria lists. A list
+// not yet known counts as a change, since nothing at plan time says it is not
+// one, and so does a list that cannot be decoded: the alert would rather
+// over-report than stay silent.
+func criteriaListsDiffer(ctx context.Context, a, b types.List) bool {
+	if a.IsUnknown() || b.IsUnknown() {
+		return true
+	}
+	aModels, aDiags := deviceGroupCriteriaModels(ctx, a)
+	bModels, bDiags := deviceGroupCriteriaModels(ctx, b)
+	if aDiags.HasError() || bDiags.HasError() {
+		return true
+	}
+	return criteriaDiffer(aModels, bModels)
 }
 
 // criteriaDiffer reports whether two criteria lists describe different

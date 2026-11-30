@@ -4,6 +4,9 @@
 package smart_mobile_device_group
 
 import (
+	"context"
+
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
@@ -13,15 +16,20 @@ import (
 )
 
 // assignSmartMobileDeviceGroupResourceModel populates a resource model from a
-// group read.
+// group read, with stored as the criteria.
 //
 // target doubles as the source for two decisions, which is why it is read as
 // well as written. Its Description supplies the reconcile that keeps an
 // explicitly authored empty string from collapsing to null. Its Criteria supply
-// the empty-versus-absent distinction: the read reports no criteria the same way
-// whether the author wrote `criteria = []` or left the attribute out, and
-// flattening both to null would make the first of those never settle. So an
-// authored empty list stays an empty list, and an absent one stays absent.
+// the empty-versus-absent distinction through criteria.CriteriaStateValue: the
+// read reports no criteria the same way whether the author wrote `criteria = []`
+// or left the attribute out, and flattening both to null would make the first
+// of those never settle. So an authored empty list stays an empty list, and an
+// absent one stays absent.
+//
+// stored is the read's criteria after whatever the caller does to them
+// (restoring an authored directory-service group name, say), which is why it is
+// a parameter rather than flattened here.
 //
 // platform_id is not touched here. It is resolved once, by the caller, and only
 // on the paths that have no value for it yet.
@@ -29,9 +37,9 @@ import (
 // The name uses StringValueTrimmed because the classic fallback write
 // (/JSSResource/mobiledevicegroups) saves it with its outer whitespace removed
 // (issue #510); v2 stores it verbatim, so the primary path is unaffected.
-func assignSmartMobileDeviceGroupResourceModel(target *SmartMobileDeviceGroupResourceModel, got *pro.SmartGroupDetailV2) {
+func assignSmartMobileDeviceGroupResourceModel(ctx context.Context, target *SmartMobileDeviceGroupResourceModel, got *pro.SmartGroupDetailV2, stored []criteria.CriterionModel) diag.Diagnostics {
 	if got == nil {
-		return
+		return nil
 	}
 	if got.GroupID != "" {
 		target.ID = types.StringValue(got.GroupID)
@@ -40,11 +48,9 @@ func assignSmartMobileDeviceGroupResourceModel(target *SmartMobileDeviceGroupRes
 	target.Description = helpers.ReconcileOptionalString(got.GroupDescription, target.Description)
 	target.SiteID = progroups.SiteIDForState(&got.SiteID)
 
-	flattened := criteria.FlattenMobileDeviceSmartGroupCriteria(&got.Criteria)
-	if flattened == nil && target.Criteria != nil {
-		flattened = []criteria.CriterionModel{}
-	}
-	target.Criteria = flattened
+	list, diags := criteria.CriteriaStateValue(ctx, stored, target.Criteria)
+	target.Criteria = list
+	return diags
 }
 
 // assignSmartMobileDeviceGroupDataSourceModel populates the singular data source
