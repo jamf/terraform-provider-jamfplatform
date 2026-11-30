@@ -53,19 +53,21 @@ func updateComponentBlocksFromAPI(ctx context.Context, diags *diag.Diagnostics, 
 
 	for i, step := range blueprint.Steps {
 		var priorRaw map[string]struct{}
+		var priorRawLegacyProfile map[string]any
 		var priorLegacy []BlockLegacyPayloadModel
 		var priorDeclarations []AppleDeclarationModel
 		priorName := types.StringNull()
 		priorActivation := types.StringNull()
 		if i < len(prior) {
 			priorRaw = rawIdentifierSet(prior[i].Components)
+			priorRawLegacyProfile = authoredRawLegacyProfile(ctx, prior[i].Components)
 			priorLegacy = prior[i].LegacyPayloads
 			priorDeclarations = prior[i].AppleDeclarations
 			priorName = prior[i].Name
 			priorActivation = prior[i].ActivationConditions
 		}
 
-		block, apiComponentsByID := mapStepComponents(ctx, diags, step, priorRaw)
+		block, apiComponentsByID := mapStepComponents(ctx, diags, step, priorRaw, priorRawLegacyProfile)
 		block.Name = helpers.ReconcileOptionalStringPointer(step.Name, priorName)
 		block.ActivationConditions = helpers.ReconcileOptionalStringPointer(step.ActivationPredicate, priorActivation)
 		block.LegacyPayloads = flattenBlockLegacyPayloads(priorLegacy, apiComponentsByID, priorRaw)
@@ -92,12 +94,38 @@ func rawIdentifierSet(components []ComponentModel) map[string]struct{} {
 	return identifiers
 }
 
+// authoredRawLegacyProfile returns the legacy configuration profile a prior model authored as a
+// raw_component, decoded into the object collectBlockComponents writes, or nil when none was
+// authored or its configuration cannot be decoded. Where two raw components carry that identifier,
+// the first is returned: the platform does not keep their order, so neither can be matched to a wire
+// component, and restoring against the wrong one leaves the same diff as not restoring.
+func authoredRawLegacyProfile(ctx context.Context, prior []ComponentModel) map[string]any {
+	for _, comp := range prior {
+		if comp.Identifier.ValueString() != legacyConfigProfileIdentifier || !helpers.IsConfiguredValue(comp.Configuration) {
+			continue
+		}
+		if authored, diags := rawConfigurationObject(ctx, comp.Configuration); !diags.HasError() {
+			return authored
+		}
+	}
+	return nil
+}
+
 // mapStepComponents converts one wire step's raw and strongly-typed components into a
 // ComponentBlockModel carrier, and returns the step's components keyed by identifier so the caller
 // can flatten the components assembled here rather than in the components package. It leaves Name,
 // ActivationConditions, LegacyPayloads and AppleDeclarations unset — the caller reconciles those.
-
-func mapStepComponents(ctx context.Context, diags *diag.Diagnostics, step blueprints.BlueprintStep, priorRawIdentifiers map[string]struct{}) (ComponentBlockModel, map[string]blueprints.Component) {
+//
+// A legacy configuration profile held as a raw_component comes back with the same redaction as one
+// held in legacy_payloads (issue #605, probed 2026-11-30 on the EU gateway, SDK v1.12.1: a Wi-Fi
+// Password and EAPClientConfiguration's UserName, UserPassword and OuterIdentity written in the
+// clear were read back as `**********`). raw_component is Optional without being Computed, so the
+// masked read differed from the planned set element and the first apply failed with an inconsistent
+// result, leaving the blueprint tainted. priorRawLegacyProfile is the configuration the author wrote
+// for it (see authoredRawLegacyProfile), and restoreRedactedValues puts each authored credential back
+// before the configuration is flattened. Only that identifier is restored: the same probe found an
+// Apple declarations component returning a declaration's Password key in the clear.
+func mapStepComponents(ctx context.Context, diags *diag.Diagnostics, step blueprints.BlueprintStep, priorRawIdentifiers map[string]struct{}, priorRawLegacyProfile map[string]any) (ComponentBlockModel, map[string]blueprints.Component) {
 	var block ComponentBlockModel
 
 	apiComponentsByID := make(map[string]blueprints.Component)
@@ -116,6 +144,9 @@ func mapStepComponents(ctx context.Context, diags *diag.Diagnostics, step bluepr
 		if comp.Configuration != nil {
 			var jsonObj map[string]any
 			if err := json.Unmarshal(comp.Configuration, &jsonObj); err == nil {
+				if comp.Identifier == legacyConfigProfileIdentifier {
+					restoreRedactedValues(jsonObj, priorRawLegacyProfile)
+				}
 				flattenJSON(jsonObj, "", configMap)
 			}
 		}

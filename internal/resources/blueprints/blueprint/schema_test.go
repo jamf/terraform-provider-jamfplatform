@@ -5,6 +5,7 @@ package blueprint
 
 import (
 	"context"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -309,4 +310,33 @@ func TestBlueprintResource_SchemaDeclarationValidators(t *testing.T) {
 			t.Error("no declaration schema validator is attached to component_blocks[].apple_declarations")
 		}
 	})
+}
+
+// TestBlueprintResource_SchemaRawComponentRedactionValidator checks the raw_component wiring for the
+// reason TestBlueprintResource_SchemaDeclarationValidators gives: dropping the `Validators` line
+// passes every behavioural test while a redacted credential in a raw legacy profile settles the plan
+// again (issue #605).
+func TestBlueprintResource_SchemaRawComponentRedactionValidator(t *testing.T) {
+	r := NewBlueprintResource()
+	var resp resource.SchemaResponse
+	r.(*BlueprintResource).Schema(context.Background(), resource.SchemaRequest{}, &resp)
+
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("schema diagnostics: %v", resp.Diagnostics)
+	}
+
+	block, ok := resp.Schema.Attributes["component_blocks"].(resourceschema.ListNestedAttribute)
+	if !ok {
+		t.Fatal("component_blocks is missing or not a ListNestedAttribute")
+	}
+	attribute, ok := block.NestedObject.Attributes["raw_component"].(resourceschema.SetNestedAttribute)
+	if !ok {
+		t.Fatal("component_blocks[].raw_component is missing or not a SetNestedAttribute")
+	}
+	if !slices.ContainsFunc(attribute.Validators, func(attached validator.Set) bool {
+		_, ok := attached.(rawComponentRedactionValidator)
+		return ok
+	}) {
+		t.Error("no redaction validator is attached to component_blocks[].raw_component")
+	}
 }

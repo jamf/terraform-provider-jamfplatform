@@ -1283,6 +1283,105 @@ func TestAccResource_Blueprint_LegacyPayloads_RedactedCredentials(t *testing.T) 
 	})
 }
 
+// TestAccResource_Blueprint_RawLegacyProfile_RedactedCredentials is the same round trip for a legacy
+// configuration profile authored as a raw_component (issue #605). Jamf redacts its credentials
+// exactly as it does for legacy_payloads, so without restoring the authored value step 1 fails with
+// an inconsistent result and leaves the blueprint tainted, which is what a live run before the fix
+// produced on 2026-11-30. The last step pins the plan-time refusal of the asterisks.
+//
+// The payload authors the metadata Jamf stamps onto every payload (payloadIdentifier, payloadUUID,
+// payloadDisplayName, payloadOrganization, payloadVersion) with the values Jamf keeps, because a
+// raw_component is compared verbatim: without them the round trip fails on the stamped keys alone,
+// which is not what this test is about.
+func TestAccResource_Blueprint_RawLegacyProfile_RedactedCredentials(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-raw-legacy-redacted-" + suffix
+	addr := "jamfplatform_blueprints_blueprint.test_raw_legacy_redacted"
+
+	config := func(ssid, password string) string {
+		return testBlueprintConfig(smartGroupHCL("rawlegacyredacted"), fmt.Sprintf(`
+			resource "jamfplatform_blueprints_blueprint" "test_raw_legacy_redacted" {
+				name          = %q
+				description   = "Acceptance test — safe to delete"
+				deployed      = false
+				device_groups = [jamfplatform_device_group.scope.id]
+
+				component_blocks = [
+					{
+						name = "Wi-Fi"
+						raw_component = [
+							{
+								identifier = "com.jamf.ddm-configuration-profile"
+								configuration = {
+									payloadDisplayName = %q
+									payloadContent = jsonencode([
+										{
+											payloadType         = "com.apple.wifi.managed"
+											payloadIdentifier   = "6F1D7C0E-0000-4000-8000-00000000A605"
+											payloadUUID         = "6F1D7C0E-0000-4000-8000-00000000A605"
+											payloadDisplayName  = "Wi-Fi"
+											payloadOrganization = "JAMF Software"
+											payloadVersion      = 1
+											SSID_STR            = %q
+											EncryptionType      = "WPA2"
+											AutoJoin            = true
+											Password            = %q
+											EAPClientConfiguration = {
+												AcceptEAPTypes = [25]
+												UserName       = "svc-wifi"
+												UserPassword   = "not-a-real-password-abc123"
+												OuterIdentity  = "anonymous"
+											}
+										}
+									])
+								}
+							}
+						]
+					},
+				]
+			}
+		`, name, name, ssid, password))
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckBlueprintResourcesDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config("TF-ACC-RAW-REDACTED", "not-a-real-psk-abc123"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(addr, "id"),
+					resource.TestCheckResourceAttr(addr, "name", name),
+				),
+			},
+			{
+				Config: config("TF-ACC-RAW-REDACTED", "not-a-real-psk-abc123"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config: config("TF-ACC-RAW-REDACTED-2", "not-a-real-psk-abc123"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(addr, "id"),
+				),
+			},
+			{
+				Config: config("TF-ACC-RAW-REDACTED-2", "not-a-real-psk-abc123"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config:      config("TF-ACC-RAW-REDACTED-2", "**********"),
+				ExpectError: regexp.MustCompile(`holds a redacted value`),
+				PlanOnly:    true,
+			},
+		},
+	})
+}
+
 // TestAccResource_Blueprint_LegacyPayloads_IntegerOutOfRange pins the plan-time check for Jamf's
 // 32-bit integer field. Apple declares CacheLimit unbounded, so only wire probing reveals the limit;
 // the write fails with a validation error, which is worth catching before an apply.

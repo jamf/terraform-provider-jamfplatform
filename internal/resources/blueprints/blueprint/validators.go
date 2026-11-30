@@ -14,6 +14,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	appleprofiles "github.com/jamf/jamfplatform-go-sdk/appleschemas/profiles"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
@@ -95,7 +97,7 @@ func (v legacyPayloadSchemaValidator) ValidateList(ctx context.Context, req vali
 
 		appendPayloadProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry, entry.AtName("payload_type"), entry.AtName("settings"))
 		appendMCXDomainProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry.AtName("settings"))
-		appendRedactedValueProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry.AtName("settings"))
+		appendRedactedValueProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, "", entry.AtName("settings"))
 	}
 }
 
@@ -104,7 +106,8 @@ const redactedValueSummary = "Legacy payload setting holds a redacted value"
 
 // appendRedactedValueProblems reports every setting whose configured value is the run of asterisks
 // the platform returns in place of a credential (see isRedacted), naming the payload type and the
-// setting's path.
+// setting's path. at prefixes that path when the payload sits inside a larger value, as it does in a
+// raw_component's payloadContent, and is empty when settingsPath already points at the payload.
 //
 // The placeholder reaches configuration through import and through `-generate-config-out` (issue
 // #605). restoreRedactedValues has no authored value to put back on either path, so state keeps what
@@ -118,11 +121,12 @@ const redactedValueSummary = "Legacy payload setting holds a redacted value"
 //
 // It is an error rather than a warning for the same reason as appendPayloadProblems: the outcome it
 // prevents is a green apply that breaks the payload on the device. It runs over legacy payload
-// settings only, because those are the only settings the provider restores a redaction for, and it
-// recognises the value rather than a list of keys for the reason redactionSentinel gives. Its
-// findings sit beside the schema and preference-domain findings and change neither.
-func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, settings map[string]any, settingsPath path.Path) {
-	for _, settingPath := range redactedSettingPaths(settings, "") {
+// settings only, in legacy_payloads and in a raw_component (see rawComponentRedactionValidator),
+// because those are the only settings the provider restores a redaction for, and it recognises the
+// value rather than a list of keys for the reason redactionSentinel gives. Its findings sit beside
+// the schema and preference-domain findings and change neither.
+func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, settings map[string]any, at string, settingsPath path.Path) {
+	for _, settingPath := range redactedSettingPaths(settings, at) {
 		diags.AddAttributeError(
 			settingsPath,
 			redactedValueSummary,
@@ -134,6 +138,65 @@ func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, se
 				settingPath, payloadType,
 			),
 		)
+	}
+}
+
+// rawComponentRedactionValidator refuses Jamf's redaction placeholder in a legacy configuration
+// profile authored as a raw_component, for the reason appendRedactedValueProblems gives. A legacy
+// profile moved out of legacy_payloads to skip the Apple schema checks still has its credentials
+// restored on read (see mapStepComponents), so a placeholder carried across from an imported
+// blueprint would settle the plan in the same way. Every other raw component is left alone, because
+// only this one is known to come back redacted; the probe mapStepComponents records read an Apple
+// declarations component's Password key back in the clear.
+//
+// The configuration is decoded the way collectBlockComponents writes it, so each payload is the one
+// the platform is sent, and a finding names the payload's position in payloadContent. The error is
+// addressed to the set element's configuration; the protocol cannot carry a path into a set
+// element, so Terraform highlights raw_component itself, and the position in the detail is what
+// locates the value. A component whose identifier or configuration is not yet known is skipped, for
+// the reason legacyPayloadSchemaValidator gives.
+type rawComponentRedactionValidator struct{}
+
+func (v rawComponentRedactionValidator) Description(ctx context.Context) string {
+	return v.MarkdownDescription(ctx)
+}
+
+func (v rawComponentRedactionValidator) MarkdownDescription(context.Context) string {
+	return "no setting of a legacy configuration profile payload may hold a redacted value"
+}
+
+// ValidateSet checks every legacy configuration profile in a block's raw_component set.
+func (v rawComponentRedactionValidator) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
+	if !helpers.IsConfiguredValue(req.ConfigValue) {
+		return
+	}
+
+	for _, element := range req.ConfigValue.Elements() {
+		object, ok := element.(types.Object)
+		if !ok || !helpers.IsConfiguredValue(object) {
+			continue
+		}
+		var component ComponentModel
+		if diags := object.As(ctx, &component, basetypes.ObjectAsOptions{}); diags.HasError() {
+			continue
+		}
+		if component.Identifier.ValueString() != legacyConfigProfileIdentifier || !helpers.IsConfiguredValue(component.Configuration) {
+			continue
+		}
+		configuration, diags := rawConfigurationObject(ctx, component.Configuration)
+		if diags.HasError() {
+			continue
+		}
+
+		payloads, _ := configuration["payloadContent"].([]any)
+		for i, entry := range payloads {
+			payload, ok := entry.(map[string]any)
+			if !ok {
+				continue
+			}
+			payloadType, _ := payload["payloadType"].(string)
+			appendRedactedValueProblems(&resp.Diagnostics, payloadType, payload, fmt.Sprintf("payloadContent[%d]", i), req.Path.AtSetValue(element).AtName("configuration"))
+		}
 	}
 }
 
