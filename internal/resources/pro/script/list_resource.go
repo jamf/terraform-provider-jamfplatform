@@ -58,7 +58,7 @@ func (r *ScriptListResource) Configure(ctx context.Context, req resource.Configu
 // ListResourceConfigSchema describes the supported list filters.
 func (r *ScriptListResource) ListResourceConfigSchema(ctx context.Context, req list.ListResourceSchemaRequest, resp *list.ListResourceSchemaResponse) {
 	resp.Schema = listschema.Schema{
-		Description: "Lists Jamf Pro scripts. Supply an optional `filter` block to narrow results. The supported selectors match the scripts data source." + listResourcePrivileges,
+		Description: "Lists Jamf Pro scripts. Supply an optional `filter` to narrow results. The supported selectors match the scripts data source." + listResourcePrivileges,
 		Attributes: map[string]listschema.Attribute{
 			"filter": filters.ListFilterAttribute(
 				filters.SelectorDescription(ScriptFilterSelectors),

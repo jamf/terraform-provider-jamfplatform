@@ -56,7 +56,7 @@ output "protect_plan_profiles" {
 
 ### Optional
 
-- `filter` (Attributes List) Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
+- `filter` (Attributes List) Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
 - `sort` (List of String) Sorting criteria passed through to the Jamf Pro API, each in `property:asc` / `property:desc` format, e.g. `["name:asc"]`.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 

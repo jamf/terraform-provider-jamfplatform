@@ -3,10 +3,12 @@ list "jamfplatform_pro_building" "buildings_in_minneapolis" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "city"
-      argument = "Minneapolis"
-    }
+    filter = [
+      {
+        selector = "city"
+        argument = "Minneapolis"
+      }
+    ]
   }
 }
 
@@ -15,9 +17,11 @@ list "jamfplatform_pro_building" "buildings_by_name_prefix" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "name"
-      argument = "HQ*"
-    }
+    filter = [
+      {
+        selector = "name"
+        argument = "HQ*"
+      }
+    ]
   }
 }
