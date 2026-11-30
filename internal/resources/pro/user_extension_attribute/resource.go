@@ -23,6 +23,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -127,6 +128,7 @@ func (r *UserExtensionAttributeResource) Schema(ctx context.Context, req resourc
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro Classic client into the resource via the shared

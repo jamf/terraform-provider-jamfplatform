@@ -175,6 +175,7 @@ func (r *AccountResource) Schema(ctx context.Context, req resource.SchemaRequest
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires both the Pro and ProClassic clients (one underlying

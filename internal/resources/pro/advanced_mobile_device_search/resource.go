@@ -139,6 +139,7 @@ func (r *AdvancedMobileDeviceSearchResource) Schema(ctx context.Context, req res
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared

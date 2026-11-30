@@ -135,6 +135,7 @@ func (r *AdvancedVolumePurchasingContentSearchResource) Schema(ctx context.Conte
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared
