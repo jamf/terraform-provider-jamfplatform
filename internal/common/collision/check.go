@@ -19,8 +19,9 @@ import (
 // Keys are the planned values and PriorKeys the values in state, nil on a create.
 // A key is checked when it is new, that is on a create or when it differs from
 // every prior key under the namespace's collation. SelfID is the planned
-// object's own ID, empty on a create, and ResourceType the Terraform type being
-// planned. Together they keep an object from colliding with itself.
+// object's own ID as Checker.NotePlan returns it, empty on a create, and
+// ResourceType the Terraform type being planned. Together they keep an object
+// from colliding with itself.
 type Request struct {
 	Namespace    Namespace
 	ResourceType string
@@ -33,6 +34,16 @@ type Request struct {
 // Check reports every planned key that collides with an existing object. It
 // returns nothing when the checker is nil or the namespace is not covered by the
 // configuration.
+//
+// A collision is an error in ModeError, with one exception: a create whose match
+// this configuration manages, but which no resource has been planned against
+// from prior state, is a warning. That is what the replacement of a tainted
+// resource looks like (see NotePlan), and an error there would block both its
+// re-create and `terraform destroy`, whose plan runs first. Another resource
+// holding the key is planned from prior state too, so it is told apart once its
+// plan has run. If it has not yet, the key is still refused when the write is
+// applied for an enforced namespace, and CreateConflictHint explains that
+// refusal.
 func (c *Checker) Check(ctx context.Context, req Request) diag.Diagnostics {
 	var diags diag.Diagnostics
 	if !c.applies(req.Namespace) {
@@ -58,8 +69,9 @@ func (c *Checker) Check(ctx context.Context, req Request) diag.Diagnostics {
 			warnUnavailable(&diags, s, req.Namespace, err)
 			return diags
 		}
-		for _, m := range s.find(req.Namespace, key, req.SelfID, req.ResourceType, extra, func(id string) bool { return c.isReplacing(req.ResourceType, id) }) {
-			m.Managed = c.isManaged(m)
+		for _, m := range s.find(req.Namespace, key, req.SelfID, req.ResourceType, extra) {
+			m.Managed = c.managed.matches(m)
+			m.maybeReplaced = req.SelfID == "" && m.Managed && !c.planned.matches(m)
 			c.report(&diags, req, key, m)
 		}
 	}
@@ -74,17 +86,6 @@ func warnUnavailable(diags *diag.Diagnostics, s *sweep, ns Namespace, err error)
 				ns.nouns(), ns.keyLabel(), err),
 		)
 	})
-}
-
-// beingChanged reports whether an existing object has pending changes. The
-// framework hands ModifyPlan an empty RequiresReplace, so a replacement cannot be
-// seen directly, and Terraform plans the replacement a second time with no prior
-// state. A plan that differs from state is the signal that the object may be
-// replaced, which is enough to keep it from colliding with itself. An object
-// with no pending change is not recorded, so a new resource taking its name is
-// still flagged.
-func beingChanged(req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) bool {
-	return len(resp.RequiresReplace) > 0 || !req.Plan.Raw.Equal(req.State.Raw)
 }
 
 func newKeys(req Request) []string {
@@ -109,7 +110,7 @@ func newKeys(req Request) []string {
 
 func (c *Checker) report(diags *diag.Diagnostics, req Request, key string, m Match) {
 	summary, detail := render(req, key, m)
-	if c.cfg.Mode == ModeWarn {
+	if c.cfg.Mode == ModeWarn || m.maybeReplaced {
 		diags.AddAttributeWarning(req.Path, summary, detail)
 		return
 	}
@@ -138,6 +139,9 @@ func render(req Request, key string, m Match) (summary, detail string) {
 	}
 
 	switch {
+	case m.maybeReplaced:
+		fmt.Fprintf(&b, "\n\nThis configuration already manages the existing %s. If this resource is replacing it, for example after terraform taint, no change is needed. Otherwise another resource in this configuration uses the same %s. Choose a different %s, or add a moved block if you renamed the resource that manages it.",
+			m.Noun, label, label)
 	case m.Managed:
 		fmt.Fprintf(&b, "\n\nThe existing %s is already managed by another resource in this configuration's state. Choose a different %s. If you renamed the resource that manages it, add a moved block instead.",
 			m.Noun, label)
@@ -162,7 +166,8 @@ func capitalise(s string) string {
 // Each rule checks one namespace against the key values its extractor returns,
 // so a package with one uniqueness rule passes one rule and a package with two
 // (a package's name and file name) passes two. IDPath locates the resource's own
-// ID and defaults to the top-level "id" attribute.
+// ID, in state and in the resource identity, and defaults to the top-level "id"
+// attribute.
 type PlanReport[M any] struct {
 	Checker      *Checker
 	ResourceType string
@@ -177,8 +182,9 @@ type Rule[M any] struct {
 	Keys      func(*M) []types.String
 }
 
-// ReportPlan is the shared ModifyPlan hook. It decodes prior state and the
-// plan, skips destroys and unknown keys, and runs each rule.
+// ReportPlan is the shared ModifyPlan hook. It records the plan with
+// Checker.NotePlan, decodes prior state and the plan, skips destroys and unknown
+// keys, and runs each rule.
 //
 // An unknown key is skipped without a note, and the known keys of a collection
 // are still checked: ModifyPlan runs again during apply with the value resolved,
@@ -189,7 +195,11 @@ func ReportPlan[M any](
 	resp *resource.ModifyPlanResponse,
 	rep PlanReport[M],
 ) {
-	if !rep.Checker.Enabled() || req.Plan.Raw.IsNull() {
+	if !rep.Checker.Enabled() {
+		return
+	}
+	selfID := rep.Checker.NotePlan(ctx, req, rep.ResourceType, rep.IDPath)
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 
@@ -202,25 +212,11 @@ func ReportPlan[M any](
 		return
 	}
 
-	var (
-		prior  M
-		hasOld = !req.State.Raw.IsNull()
-		selfID string
-	)
+	var prior M
+	hasOld := !req.State.Raw.IsNull()
 	if hasOld {
 		if diags := req.State.Get(ctx, &prior); diags.HasError() {
 			return
-		}
-		idPath := rep.IDPath
-		if len(idPath.Steps()) == 0 {
-			idPath = path.Root("id")
-		}
-		var id types.String
-		if diags := req.State.GetAttribute(ctx, idPath, &id); !diags.HasError() {
-			selfID = id.ValueString()
-		}
-		if beingChanged(req, resp) {
-			rep.Checker.noteReplacing(rep.ResourceType, selfID)
 		}
 	}
 
@@ -269,7 +265,11 @@ func ReportAttributePlan(
 	resp *resource.ModifyPlanResponse,
 	rep AttributeReport,
 ) {
-	if !rep.Checker.Enabled() || req.Plan.Raw.IsNull() {
+	if !rep.Checker.Enabled() {
+		return
+	}
+	selfID := rep.Checker.NotePlan(ctx, req, rep.ResourceType, rep.IDPath)
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 
@@ -278,21 +278,6 @@ func ReportAttributePlan(
 	}
 
 	hasOld := !req.State.Raw.IsNull()
-	var selfID string
-	if hasOld {
-		idPath := rep.IDPath
-		if len(idPath.Steps()) == 0 {
-			idPath = path.Root("id")
-		}
-		var id types.String
-		if diags := req.State.GetAttribute(ctx, idPath, &id); !diags.HasError() {
-			selfID = id.ValueString()
-		}
-		if beingChanged(req, resp) {
-			rep.Checker.noteReplacing(rep.ResourceType, selfID)
-		}
-	}
-
 	for _, rule := range rep.Rules {
 		var planned types.String
 		if diags := req.Plan.GetAttribute(ctx, rule.Path, &planned); diags.HasError() {
