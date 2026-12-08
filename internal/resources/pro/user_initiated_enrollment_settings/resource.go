@@ -450,6 +450,7 @@ func (r *UserInitiatedEnrollmentSettingsResource) Schema(ctx context.Context, re
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // messagingLanguageStringAttribute builds an Optional+Computed string attribute

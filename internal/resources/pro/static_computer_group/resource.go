@@ -186,6 +186,7 @@ func (r *StaticComputerGroupResource) Schema(ctx context.Context, req resource.S
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires both clients and the shared provider data onto the resource.

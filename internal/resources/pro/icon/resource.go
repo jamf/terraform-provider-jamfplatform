@@ -142,6 +142,7 @@ Point ` + "`icon_file_source`" + ` at your original upload instead of the CDN-do
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared

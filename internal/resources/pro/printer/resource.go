@@ -188,6 +188,7 @@ func (r *PrinterResource) Schema(ctx context.Context, req resource.SchemaRequest
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated against the

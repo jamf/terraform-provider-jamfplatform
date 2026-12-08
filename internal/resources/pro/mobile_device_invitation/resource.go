@@ -262,6 +262,7 @@ func (r *MobileDeviceInvitationResource) Schema(ctx context.Context, req resourc
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf ProClassic client into the resource via the shared

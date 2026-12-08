@@ -390,6 +390,7 @@ func (r *EnrollmentCustomizationResource) Schema(ctx context.Context, req resour
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared

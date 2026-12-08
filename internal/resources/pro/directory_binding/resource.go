@@ -229,6 +229,7 @@ func (r *DirectoryBindingResource) Schema(ctx context.Context, req resource.Sche
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated against the

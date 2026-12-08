@@ -166,6 +166,7 @@ func (r *DiskEncryptionConfigurationResource) Schema(ctx context.Context, req re
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated against the

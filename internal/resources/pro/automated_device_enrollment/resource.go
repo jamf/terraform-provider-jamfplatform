@@ -250,6 +250,7 @@ func (r *AutomatedDeviceEnrollmentResource) Schema(ctx context.Context, req reso
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared

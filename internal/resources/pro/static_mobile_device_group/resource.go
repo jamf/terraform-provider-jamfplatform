@@ -185,6 +185,7 @@ func (r *StaticMobileDeviceGroupResource) Schema(ctx context.Context, req resour
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client and provider data into the resource.
