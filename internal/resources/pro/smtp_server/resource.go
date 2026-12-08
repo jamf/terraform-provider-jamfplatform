@@ -300,18 +300,28 @@ func woVersion(secretName string) schema.Int64Attribute {
 // server address fails the plan instead of the apply. It reads the plan rather than the configuration because
 // `enabled` is Optional+Computed: the value UseStateForUnknown carries forward is
 // the one the write will send. No-op on destroy.
+//
+// It reads `enabled` and the two blocks it checks, never the whole plan, whose
+// model holds every settings block as a struct pointer: a wholly unknown block
+// failed that decode, and with it the plan. A block that is unknown is passed
+// on as absent, so its fields are checked during apply, once they are known
+// (helpers.KnownObjectAt).
 func (r *SmtpServerResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
 
-	var plan SmtpServerResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var enabled types.Bool
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("enabled"), &enabled)...)
+	sender, diags := helpers.KnownObjectAt[smtpSenderSettingsModel](ctx, req.Plan, path.Root("sender_settings"))
+	resp.Diagnostics.Append(diags...)
+	connection, diags := helpers.KnownObjectAt[smtpConnectionSettingsModel](ctx, req.Plan, path.Root("connection_settings"))
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(validateSenderSettingsWhenEnabled(plan.Enabled, plan.SenderSettings, plan.ConnectionSettings)...)
+	resp.Diagnostics.Append(validateSenderSettingsWhenEnabled(enabled, sender, connection)...)
 }
 
 // ConfigValidators returns the cross-field validators evaluated at plan time.

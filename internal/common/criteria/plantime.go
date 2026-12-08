@@ -65,3 +65,28 @@ func CriteriaAtPlanTime(ctx context.Context, from AttributeSource, attribute pat
 	}
 	return models, true, diags
 }
+
+// CriteriaSettledAtPlanTime reports whether the criteria list at attribute is
+// settled under CriteriaAtPlanTime's rule, without decoding it: false for an
+// unknown list or one holding an unknown or null element, true otherwise.
+//
+// It is the guard for a ModifyPlan that goes on to decode the whole resource
+// model, or whose criterion model is not CriterionModel. Such a model holds the
+// list as a struct slice, so the decode fails the plan with the error
+// CriteriaAtPlanTime describes whenever the list is not settled. Returning
+// before the decode is safe for a plan-shaping step: every value it could write
+// lies inside the unsettled list, or is a computed value the framework already
+// planned as unknown because the list differs from state.
+func CriteriaSettledAtPlanTime(ctx context.Context, from AttributeSource, attribute path.Path) (bool, diag.Diagnostics) {
+	var configured types.List
+	diags := from.GetAttribute(ctx, attribute, &configured)
+	if diags.HasError() || configured.IsUnknown() {
+		return false, diags
+	}
+	for _, element := range configured.Elements() {
+		if element.IsNull() || element.IsUnknown() {
+			return false, diags
+		}
+	}
+	return true, diags
+}

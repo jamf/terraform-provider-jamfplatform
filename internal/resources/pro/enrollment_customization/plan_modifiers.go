@@ -46,6 +46,12 @@ import (
 // uploads nothing.
 //
 // The destroy path returns before touching the source; a destroy needs no bytes.
+//
+// The three values it compares are read one at a time rather than by decoding
+// the whole plan and state. The model holds branding_settings as a struct
+// pointer and the panes as struct slices, which cannot carry an unknown value,
+// so a whole-plan decode failed the plan whenever one of them was wholly
+// unknown (STYLE_GUIDE §Config-time validators MUST defer on unknown values).
 func (r *EnrollmentCustomizationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
@@ -53,17 +59,17 @@ func (r *EnrollmentCustomizationResource) ModifyPlan(ctx context.Context, req re
 
 	r.reportNameCollision(ctx, req, resp)
 
-	var plan EnrollmentCustomizationResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var iconSource types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("icon_source"), &iconSource)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if plan.IconSource.IsNull() || plan.IconSource.IsUnknown() || plan.IconSource.ValueString() == "" {
+	if iconSource.IsNull() || iconSource.IsUnknown() || iconSource.ValueString() == "" {
 		return
 	}
 
-	source := plan.IconSource.ValueString()
+	source := iconSource.ValueString()
 	localSource := !files.URLSource(source)
 
 	var hash string
@@ -80,21 +86,22 @@ func (r *EnrollmentCustomizationResource) ModifyPlan(ctx context.Context, req re
 		return
 	}
 
-	var state EnrollmentCustomizationResourceModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	var stateHash, stateSource types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("icon_source_hash"), &stateHash)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("icon_source"), &stateSource)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
 	if localSource {
-		if hash == state.IconSourceHash.ValueString() {
+		if hash == stateHash.ValueString() {
 			return
 		}
 		planIconUpload(ctx, resp)
 		return
 	}
 
-	if source == state.IconSource.ValueString() {
+	if source == stateSource.ValueString() {
 		return
 	}
 	planIconUpload(ctx, resp)
@@ -108,7 +115,18 @@ func (r *EnrollmentCustomizationResource) ModifyPlan(ctx context.Context, req re
 // time, so that the value committed to state is always one Update read off the
 // upload. Attribute plan modifiers run before this, so the Unknown wins over
 // UseStateForUnknown.
+//
+// A wholly unknown branding_settings already holds icon_url as unknown, so it
+// is left as it is. Setting the leaf would rebuild the block as a known object
+// of unknown values, which plans a shape the configuration never gave.
 func planIconUpload(ctx context.Context, resp *resource.ModifyPlanResponse) {
 	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("icon_source_hash"), types.StringUnknown())...)
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("branding_settings").AtName("icon_url"), types.StringUnknown())...)
+	branding := path.Root("branding_settings")
+	var block types.Object
+	diags := resp.Plan.GetAttribute(ctx, branding, &block)
+	resp.Diagnostics.Append(diags...)
+	if diags.HasError() || block.IsUnknown() {
+		return
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, branding.AtName("icon_url"), types.StringUnknown())...)
 }

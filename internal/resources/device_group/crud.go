@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/devicegroups"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/groupcollision"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
@@ -78,8 +79,17 @@ func (r *DeviceGroupResource) ModifyPlan(ctx context.Context, req resource.Modif
 // an empty plan. Safe: member_count depends only on membership, which is
 // unchanged when the criteria are equal. (id / jamf_pro_id / members already use
 // UseStateForUnknown and need no such restore.)
+//
+// A criteria list that is not settled yet, such as one built with a for
+// expression over a value known only at apply, has nothing to suppress, so it
+// returns before the whole-model decode (criteria.CriteriaSettledAtPlanTime).
 func (r *DeviceGroupResource) suppressEquivalentCriteria(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || r.proClient == nil {
+		return
+	}
+	settled, diags := criteria.CriteriaSettledAtPlanTime(ctx, req.Plan, path.Root("criteria"))
+	resp.Diagnostics.Append(diags...)
+	if !settled || resp.Diagnostics.HasError() {
 		return
 	}
 	var plan, state DeviceGroupResourceModel
