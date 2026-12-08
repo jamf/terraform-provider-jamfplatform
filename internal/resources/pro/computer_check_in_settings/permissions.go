@@ -18,6 +18,8 @@ import (
 var resourceSDKMethods = []string{
 	"GetCheckInSettingsV3",
 	"UpdateCheckInSettingsV3",
+	"GetPolicyPropertiesV1",
+	"UpdatePolicyPropertiesV1",
 }
 
 // resourcePrivileges is the rendered "Required Jamf permissions" Markdown
@@ -31,6 +33,7 @@ var resourcePrivileges = permissions.Section(pro.Privileges, resourceSDKMethods.
 // set.
 var dataSourceSDKMethods = []string{
 	"GetCheckInSettingsV3",
+	"GetPolicyPropertiesV1",
 }
 
 // dataSourcePrivileges is the rendered "Required Jamf permissions" Markdown

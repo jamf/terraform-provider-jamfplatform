@@ -7,10 +7,12 @@ package computer_check_in_settings_test
 
 import (
 	"context"
+	"fmt"
 	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers"
@@ -136,6 +138,10 @@ func TestAccResource_ProComputerCheckInSettings_CreateAdopt(t *testing.T) {
 		if _, err := c.UpdateCheckInSettingsV3(context.Background(), body); err != nil {
 			t.Fatalf("out-of-band baseline PUT: %v", err)
 		}
+		props := &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: &tr}
+		if _, err := c.UpdatePolicyPropertiesV1(context.Background(), props); err != nil {
+			t.Fatalf("out-of-band policy properties PUT: %v", err)
+		}
 	}
 
 	resource.Test(t, resource.TestCase{
@@ -156,6 +162,93 @@ func TestAccResource_ProComputerCheckInSettings_CreateAdopt(t *testing.T) {
 					// Adopted from the live settings (not reset to false).
 					resource.TestCheckResourceAttr(addr, "startup_ssh", "true"),
 					resource.TestCheckResourceAttr(addr, "create_startup_script", "false"),
+					resource.TestCheckResourceAttr(addr, "allow_network_state_change_triggers", "true"),
+				),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProComputerCheckInSettings_UnmodelledFieldSurvives proves the
+// full-replace write round-trips enableLocalConfigurationProfiles, which no attribute
+// owns, and that allow_network_state_change_triggers is stored on the policy
+// properties object rather than on the check-in object.
+func TestAccResource_ProComputerCheckInSettings_UnmodelledFieldSurvives(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+
+	const addr = "jamfplatform_pro_computer_check_in_settings.test"
+
+	setBaselineOutOfBand := func() {
+		c := pro.New(testhelpers.NewAcceptanceClient(t))
+		freq := 15
+		tr, fa := true, false
+		body := &pro.ClientCheckInV3{
+			CheckInFrequency:                 &freq,
+			CreateStartupScript:              &fa,
+			StartupLog:                       &fa,
+			StartupPolicies:                  &fa,
+			StartupSsh:                       &fa,
+			CreateHooks:                      &fa,
+			HookLog:                          &fa,
+			HookPolicies:                     &fa,
+			EnableLocalConfigurationProfiles: &tr,
+		}
+		if _, err := c.UpdateCheckInSettingsV3(context.Background(), body); err != nil {
+			t.Fatalf("out-of-band baseline PUT: %v", err)
+		}
+		if _, err := c.UpdatePolicyPropertiesV1(context.Background(), &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: &fa}); err != nil {
+			t.Fatalf("out-of-band policy properties PUT: %v", err)
+		}
+	}
+
+	liveCheck := func(wantLocalProfiles, wantTriggers bool) resource.TestCheckFunc {
+		return func(*terraform.State) error {
+			c := pro.New(testhelpers.NewAcceptanceClient(t))
+			checkIn, err := c.GetCheckInSettingsV3(context.Background())
+			if err != nil {
+				return err
+			}
+			props, err := c.GetPolicyPropertiesV1(context.Background())
+			if err != nil {
+				return err
+			}
+			if checkIn.EnableLocalConfigurationProfiles == nil || *checkIn.EnableLocalConfigurationProfiles != wantLocalProfiles {
+				return fmt.Errorf("enableLocalConfigurationProfiles = %v, want %v", checkIn.EnableLocalConfigurationProfiles, wantLocalProfiles)
+			}
+			if props.AllowNetworkStateChangeTriggers == nil || *props.AllowNetworkStateChangeTriggers != wantTriggers {
+				return fmt.Errorf("allowNetworkStateChangeTriggers = %v, want %v", props.AllowNetworkStateChangeTriggers, wantTriggers)
+			}
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             checkSingletonRecordStillExists(t),
+		Steps: []resource.TestStep{
+			{
+				PreConfig: setBaselineOutOfBand,
+				Config: `
+					resource "jamfplatform_pro_computer_check_in_settings" "test" {
+						check_in_frequency                  = 15
+						allow_network_state_change_triggers = true
+					}
+				`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "allow_network_state_change_triggers", "true"),
+					liveCheck(true, true),
+				),
+			},
+			{
+				Config: `
+					resource "jamfplatform_pro_computer_check_in_settings" "test" {
+						check_in_frequency                  = 30
+						allow_network_state_change_triggers = false
+					}
+				`,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "allow_network_state_change_triggers", "false"),
+					liveCheck(true, false),
 				),
 			},
 		},

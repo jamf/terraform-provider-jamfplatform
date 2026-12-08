@@ -43,7 +43,6 @@ func TestBuildComputerCheckInSettingsInput(t *testing.T) {
 		{"CreateHooks (create_login_hook)", out.CreateHooks, true},
 		{"HookLog (login_hook_log)", out.HookLog, false},
 		{"HookPolicies (login_hook_policies)", out.HookPolicies, true},
-		{"EnableLocalConfigurationProfiles (allow_network_state_change_triggers)", out.EnableLocalConfigurationProfiles, false},
 	}
 	for _, c := range checks {
 		if c.got == nil {
@@ -107,5 +106,60 @@ func TestBuildComputerCheckInSettingsInput_OmittedAdoptsCurrent(t *testing.T) {
 		if *c.got != c.want {
 			t.Errorf("%s = %v, want %v", name, *c.got, c.want)
 		}
+	}
+}
+
+func TestBuildComputerCheckInSettingsInput_NetworkStateTriggersNotSent(t *testing.T) {
+	plan := ComputerCheckInSettingsResourceModel{
+		CheckInFrequency:                types.Int64Value(15),
+		AllowNetworkStateChangeTriggers: types.BoolValue(true),
+	}
+
+	out := buildComputerCheckInSettingsInput(plan, &pro.ClientCheckInV3{EnableLocalConfigurationProfiles: new(false)})
+	if out.EnableLocalConfigurationProfiles == nil || *out.EnableLocalConfigurationProfiles {
+		t.Errorf("EnableLocalConfigurationProfiles = %v, want live false carried unchanged", out.EnableLocalConfigurationProfiles)
+	}
+
+	out = buildComputerCheckInSettingsInput(plan, nil)
+	if out.EnableLocalConfigurationProfiles != nil {
+		t.Errorf("EnableLocalConfigurationProfiles = %v, want nil with no live base", out.EnableLocalConfigurationProfiles)
+	}
+}
+
+func TestBuildPolicyPropertiesInput(t *testing.T) {
+	tests := []struct {
+		name string
+		plan types.Bool
+		live *pro.PolicyPropertiesV1
+		want *bool
+	}{
+		{"null plan writes nothing", types.BoolNull(), &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(true)}, nil},
+		{"unknown plan writes nothing", types.BoolUnknown(), &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(true)}, nil},
+		{"equal to live writes nothing", types.BoolValue(true), &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(true)}, nil},
+		{"differs from live writes", types.BoolValue(true), &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(false)}, new(true)},
+		{"nil live field writes", types.BoolValue(false), &pro.PolicyPropertiesV1{}, new(false)},
+		{"nil live object writes", types.BoolValue(true), nil, new(true)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			out := buildPolicyPropertiesInput(ComputerCheckInSettingsResourceModel{AllowNetworkStateChangeTriggers: tt.plan}, tt.live)
+			if tt.want == nil {
+				if out != nil {
+					t.Fatalf("got %+v, want no write", out)
+				}
+				return
+			}
+			if out == nil || out.AllowNetworkStateChangeTriggers == nil || *out.AllowNetworkStateChangeTriggers != *tt.want {
+				t.Fatalf("got %+v, want AllowNetworkStateChangeTriggers=%v", out, *tt.want)
+			}
+		})
+	}
+}
+
+func TestBuildPolicyPropertiesInput_EchoesReadOnlyField(t *testing.T) {
+	live := &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(false), PoliciesRequireNetworkStateChange: new(true)}
+	out := buildPolicyPropertiesInput(ComputerCheckInSettingsResourceModel{AllowNetworkStateChangeTriggers: types.BoolValue(true)}, live)
+	if out == nil || out.PoliciesRequireNetworkStateChange == nil || !*out.PoliciesRequireNetworkStateChange {
+		t.Errorf("PoliciesRequireNetworkStateChange = %+v, want live true echoed", out)
 	}
 }

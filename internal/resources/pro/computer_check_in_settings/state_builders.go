@@ -14,14 +14,14 @@ import (
 // so even the dead branch cannot emit an out-of-set value.
 const defaultCheckInFrequency int64 = 15
 
-// assignComputerCheckInSettingsResourceModel populates a resource model from an SDK response.
+// assignComputerCheckInSettingsResourceModel populates a resource model from the SDK responses.
 //
 // check_in_frequency is Required in the schema, so state.CheckInFrequency must always
 // end up populated with a concrete value. The bools are Optional+Computed; the API
 // echoes every field on every successful GET (full-replace PUT), so the nil branches
 // below are defensive fallbacks only — `false` is the safest default for a missing
 // feature-toggle bool.
-func assignComputerCheckInSettingsResourceModel(state *ComputerCheckInSettingsResourceModel, s *pro.ClientCheckInV3) {
+func assignComputerCheckInSettingsResourceModel(state *ComputerCheckInSettingsResourceModel, s *pro.ClientCheckInV3, props *pro.PolicyPropertiesV1) {
 	if s.CheckInFrequency != nil {
 		state.CheckInFrequency = types.Int64Value(int64(*s.CheckInFrequency))
 	} else {
@@ -34,12 +34,12 @@ func assignComputerCheckInSettingsResourceModel(state *ComputerCheckInSettingsRe
 	state.CreateLoginHook = boolOrFalse(s.CreateHooks)
 	state.LoginHookLog = boolOrFalse(s.HookLog)
 	state.LoginHookPolicies = boolOrFalse(s.HookPolicies)
-	state.AllowNetworkStateChangeTriggers = boolOrFalse(s.EnableLocalConfigurationProfiles)
+	state.AllowNetworkStateChangeTriggers = allowNetworkStateChangeTriggers(props)
 }
 
 // assignComputerCheckInSettingsDataSourceModel populates a data source model from an SDK
-// response. Same nil-fallback semantics as the resource assigner.
-func assignComputerCheckInSettingsDataSourceModel(state *ComputerCheckInSettingsDataSourceModel, s *pro.ClientCheckInV3) {
+// responses. Same nil-fallback semantics as the resource assigner.
+func assignComputerCheckInSettingsDataSourceModel(state *ComputerCheckInSettingsDataSourceModel, s *pro.ClientCheckInV3, props *pro.PolicyPropertiesV1) {
 	if s.CheckInFrequency != nil {
 		state.CheckInFrequency = types.Int64Value(int64(*s.CheckInFrequency))
 	} else {
@@ -52,7 +52,17 @@ func assignComputerCheckInSettingsDataSourceModel(state *ComputerCheckInSettings
 	state.CreateLoginHook = boolOrFalse(s.CreateHooks)
 	state.LoginHookLog = boolOrFalse(s.HookLog)
 	state.LoginHookPolicies = boolOrFalse(s.HookPolicies)
-	state.AllowNetworkStateChangeTriggers = boolOrFalse(s.EnableLocalConfigurationProfiles)
+	state.AllowNetworkStateChangeTriggers = allowNetworkStateChangeTriggers(props)
+}
+
+// allowNetworkStateChangeTriggers reads the attribute from the policy properties
+// object, where Jamf Pro stores it. The Client Check-In object's
+// enableLocalConfigurationProfiles is a different setting and is not modelled.
+func allowNetworkStateChangeTriggers(props *pro.PolicyPropertiesV1) types.Bool {
+	if props == nil {
+		return types.BoolValue(false)
+	}
+	return boolOrFalse(props.AllowNetworkStateChangeTriggers)
 }
 
 // boolOrFalse maps an SDK *bool to a concrete types.Bool, defaulting a nil pointer to
