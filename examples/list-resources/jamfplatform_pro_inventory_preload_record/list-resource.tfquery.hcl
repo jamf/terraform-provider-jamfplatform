@@ -3,10 +3,12 @@ list "jamfplatform_pro_inventory_preload_record" "by_serial" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "serialNumber"
-      argument = "C02ZTF001ABC"
-    }
+    filter = [
+      {
+        selector = "serialNumber"
+        argument = "C02ZTF001ABC"
+      }
+    ]
   }
 }
 
@@ -16,13 +18,15 @@ list "jamfplatform_pro_inventory_preload_record" "it_computers" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "department"
-      argument = "IT"
-    }
-    filter {
-      selector = "deviceType"
-      argument = "0"
-    }
+    filter = [
+      {
+        selector = "department"
+        argument = "IT"
+      },
+      {
+        selector = "deviceType"
+        argument = "0"
+      }
+    ]
   }
 }

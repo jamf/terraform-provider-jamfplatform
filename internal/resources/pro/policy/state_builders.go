@@ -650,10 +650,11 @@ func packageFitsPrior(w proclassic.PolicyPackageConfigurationPackagesPackageItem
 
 // flattenPolicyScripts maps the wire <scripts> block onto the model.
 //
-// Jamf Pro returns the scripts sorted by script id and then by priority, After
+// Jamf Pro returns the scripts sorted by script name and then by priority, After
 // ahead of Before, keeps every repeat, and keeps the written order among
 // entries sharing both, parameters included (wire-probed 2026-11-11, issue
-// #568: C A C A A is stored A A A C C). The wire list is aligned to the prior
+// #568: C A C A A is stored A A A C C; name rather than id since 2026-11-30,
+// issue #600). The wire list is aligned to the prior
 // list (the plan on Create/Update, prior state on Read) on that id and
 // priority, so a configuration written in any order reads back in that order,
 // and each wire entry is paired with the prior element it was written as.
@@ -695,10 +696,10 @@ func flattenPolicyScripts(sc *proclassic.PolicyScripts, prior []PolicyScriptItem
 	return out
 }
 
-// scriptKey joins a script id and priority into the alignment key: the two
-// fields Jamf Pro sorts a policy's scripts on. Jamf Pro echoes priority in the
-// case it was sent (wire-probed 2026-11-11), so the plan's value and the wire's
-// compare exactly.
+// scriptKey joins a script id and priority into the alignment key: entries
+// sharing both are the ones whose written order Jamf Pro keeps. Jamf Pro
+// echoes priority in the case it was sent (wire-probed 2026-11-11), so the
+// plan's value and the wire's compare exactly.
 func scriptKey(id, priority string) string {
 	return id + "\x00" + priority
 }

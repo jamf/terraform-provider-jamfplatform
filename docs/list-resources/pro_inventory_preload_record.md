@@ -31,10 +31,12 @@ list "jamfplatform_pro_inventory_preload_record" "by_serial" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "serialNumber"
-      argument = "C02ZTF001ABC"
-    }
+    filter = [
+      {
+        selector = "serialNumber"
+        argument = "C02ZTF001ABC"
+      }
+    ]
   }
 }
 
@@ -44,14 +46,16 @@ list "jamfplatform_pro_inventory_preload_record" "it_computers" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "department"
-      argument = "IT"
-    }
-    filter {
-      selector = "deviceType"
-      argument = "0"
-    }
+    filter = [
+      {
+        selector = "department"
+        argument = "IT"
+      },
+      {
+        selector = "deviceType"
+        argument = "0"
+      }
+    ]
   }
 }
 ```
@@ -61,7 +65,7 @@ list "jamfplatform_pro_inventory_preload_record" "it_computers" {
 
 ### Optional
 
-- `filter` (Attributes List) Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
+- `filter` (Attributes List) Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 <a id="nestedatt--filter"></a>

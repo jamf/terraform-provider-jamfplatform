@@ -26,9 +26,9 @@ removing blocks your configuration never mentions:
 Plan: 1 to import, 0 to add, 1 to change, 0 to destroy.
 ```
 
-Nothing has gone wrong. On nearly every resource, applying that plan touches the state file and
-nothing else: Jamf Pro keeps the values you see above. On [a few](#where-the-removal-is-real) it
-wipes them. This guide covers both cases and how to settle the plan in each.
+Nothing has gone wrong. On most resources, applying that plan touches the state file and nothing
+else: Jamf Pro keeps the values you see above. On [some](#where-the-removal-is-real) it wipes
+them. This guide covers both cases and how to settle the plan in each.
 
 ## Import records everything Jamf Pro reports
 
@@ -73,16 +73,24 @@ says which applies, so check the field before you trust the block-level answer.
 
 ## Where the removal is real
 
-!> **Two resources reset what you leave out instead of keeping it.** The plan reads identically to
-the harmless one above. The outcome does not.
+!> **On the resources below, Terraform clears what you leave out instead of keeping it.** The plan
+reads identically to the harmless one above. The outcome does not.
 
 | Resource | What a proposed removal really removes |
 |---|---|
 | `jamfplatform_pro_app_installer` | Terraform writes the notification and Self Service settings whole, so Jamf Pro resets both blocks to their defaults. The description, the deadline and the notification messages go with them. |
 | `jamfplatform_security_cloud_uem_connect` | Terraform writes the sync settings whole, so Jamf Security Cloud resets `user_data_field_mapping` and `group_membership_mapping` to their defaults. |
+| `jamfplatform_pro_advanced_computer_search`, `jamfplatform_pro_advanced_user_search` | `criteria` and `display_fields`. Leave either out and the search has none. |
+| `jamfplatform_pro_class` | `students` and `teachers`. Leave either out and the class has none. |
+| `jamfplatform_pro_user_extension_attribute` | `description`. |
+| `jamfplatform_pro_mobile_device_enrollment_profile` | `description`, and every field you leave out of a `location` or `purchasing` block you declare. |
+| `jamfplatform_pro_printer` | Every optional text field: `cups_name`, `category`, `info`, `location`, `model`, `notes`, `os_requirements`, `ppd` and `uri`. |
+| `jamfplatform_pro_network_segment` | `building`, `department` and their override settings. |
+| `jamfplatform_pro_directory_binding` | `domain`, `username` and `computer_ou`. |
+| `jamfplatform_security_cloud_ztna_app` | `hostnames`, `direct_ips_and_subnets` and `routing_overrides`. |
 
-On these two, declare what you want to keep before you apply. Each says so in its own Import
-section too.
+On these, declare what you want to keep before you apply. The plan lists the values at
+stake.
 
 ## Seeing what an import will hold
 
@@ -92,6 +100,15 @@ manage and leave the rest out.
 
 `terraform plan -generate-config-out=<file>` writes a starting configuration for you. It declares
 everything, so trim it rather than applying it as generated.
+
+Generated configuration has two gaps to fill before you apply it:
+
+- A value Jamf never returns, such as a token or password, comes out as `null` or as the masked
+  text Jamf shows in its place. Replace it with the real value or remove it, as the resource's
+  Import section describes.
+- `jamfplatform_pro_patch_software_title` declares every assigned version in `version_packages`,
+  which import does not record. The first plan shows them being added. Applying it changes nothing
+  in Jamf Pro.
 
 A whole tenant is a bigger job than one object.
 [Jamformer](https://concepts.jamf.com/en/concepts/jamformer/) does that job: the CLI discovers what
@@ -108,7 +125,7 @@ Two ways, and which one is right depends on the resource.
 
 Declare what you want to keep. Copy the values out of the plan output into your configuration, then
 re-plan. The removal disappears, because state and configuration now agree, and Terraform manages
-those blocks from then on. **This is the only safe route on the two resources above.**
+those blocks from then on. **This is the only safe route on the resources above.**
 
 Or apply once and let state converge. The removal applies, state drops the blocks, and every later
 plan is clean. Nothing in Jamf Pro moves. Choose this where you want the object co-managed, and

@@ -31,10 +31,12 @@ list "jamfplatform_pro_building" "buildings_in_minneapolis" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "city"
-      argument = "Minneapolis"
-    }
+    filter = [
+      {
+        selector = "city"
+        argument = "Minneapolis"
+      }
+    ]
   }
 }
 
@@ -43,10 +45,12 @@ list "jamfplatform_pro_building" "buildings_by_name_prefix" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "name"
-      argument = "HQ*"
-    }
+    filter = [
+      {
+        selector = "name"
+        argument = "HQ*"
+      }
+    ]
   }
 }
 ```
@@ -56,7 +60,7 @@ list "jamfplatform_pro_building" "buildings_by_name_prefix" {
 
 ### Optional
 
-- `filter` (Attributes List) Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
+- `filter` (Attributes List) Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 <a id="nestedatt--filter"></a>

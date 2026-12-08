@@ -1003,8 +1003,11 @@ func dateTimeLimitationsAttributes() map[string]schema.Attribute {
 // scriptsOrderNote and packagesOrderNote describe the two policy lists Jamf Pro
 // re-sorts. Wire-probed 2026-11-11 against the EU sandbox through PUT
 // /policies/id/{id} and a full GET after each write (issue #568): scripts are
-// stored sorted by script id, then by priority with After ahead of Before, and
-// entries sharing both keep the order sent, parameters included; packages are
+// stored sorted by script name, then by priority with After ahead of Before, and
+// entries sharing both keep the order sent, parameters included (the 2026-11-11
+// data had name order equal to id order; a 2026-11-30 probe on Jamf Pro 11.34.0
+// with scripts named c, a, b created in that order returned a, b, c, issue
+// #600); packages are
 // stored sorted by package name, and entries for one package keep the order
 // sent. Every repeat is kept. Writing the same entries in three further orders
 // (groups reversed, interleaved, Before first), with repeated scripts carrying
@@ -1014,8 +1017,8 @@ func dateTimeLimitationsAttributes() map[string]schema.Attribute {
 // (helpers.AlignToPrior), which is why such a reorder plans exactly once.
 const (
 	scriptsOrderNote = "The same script may be listed more than once, for example with different parameters. " +
-		"Jamf Pro stores the list sorted by script ID and then by `priority`, `After` before `Before`; entries with the same script ID and priority keep the order written. " +
-		"Writing the list in another order does not change what Jamf Pro stores. The provider keeps the order you wrote, so moving an entry past one with a different script ID or priority plans one update that changes nothing in Jamf Pro, and the next plan is empty."
+		"Jamf Pro stores the list sorted by script name and then by `priority`, `After` before `Before`; entries with the same script and priority keep the order written. " +
+		"Writing the list in another order does not change what Jamf Pro stores. The provider keeps the order you wrote, so moving an entry past one with a different script or priority plans one update that changes nothing in Jamf Pro, and the next plan is empty."
 	packagesOrderNote = "The same package may be listed more than once. " +
 		"Jamf Pro stores the list sorted by package name; entries for the same package keep the order written. " +
 		"Writing the list in another order does not change what Jamf Pro stores. The provider keeps the order you wrote, so moving an entry past a different package plans one update that changes nothing in Jamf Pro, and the next plan is empty."
