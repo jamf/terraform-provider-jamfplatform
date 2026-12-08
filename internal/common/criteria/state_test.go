@@ -179,3 +179,79 @@ func TestFlattenCriterionSlice_KeepsNameAndValueTheServerTrims(t *testing.T) {
 		t.Errorf("a criterion with no prior must take the wire value, got %q / %q", out[2].Name.ValueString(), out[2].Value.ValueString())
 	}
 }
+
+// TestCriteriaStateValue_KeepsTheTargetsSpellingOfNoCriteria pins the
+// empty-versus-absent rule an Optional+Computed criteria list depends on. Jamf
+// Pro reports no criteria the same way after `criteria = []` and after an
+// omitted attribute, so a known target must keep the empty list, or `[]` never
+// converges, and a null or unknown target must stay null, or every state written
+// before the attribute became Computed changes on its next refresh.
+func TestCriteriaStateValue_KeepsTheTargetsSpellingOfNoCriteria(t *testing.T) {
+	empty, diags := CriteriaListValue(t.Context(), nil)
+	if diags.HasError() {
+		t.Fatalf("building the empty target: %v", diags)
+	}
+	cases := map[string]struct {
+		target   types.List
+		wantNull bool
+	}{
+		"an authored empty list":      {empty, false},
+		"an omitted attribute":        {types.ListNull(CriterionObjectType()), true},
+		"a create with no criteria":   {types.ListUnknown(CriterionObjectType()), true},
+		"a zero value from an import": {types.List{}, true},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			got, diags := CriteriaStateValue(t.Context(), nil, tc.target)
+			if diags.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+			if got.IsUnknown() {
+				t.Fatal("state must never hold an unknown criteria list")
+			}
+			if got.IsNull() != tc.wantNull {
+				t.Errorf("null = %v, want %v", got.IsNull(), tc.wantNull)
+			}
+			if !got.IsNull() && len(got.Elements()) != 0 {
+				t.Errorf("expected no elements, got %d", len(got.Elements()))
+			}
+			if !got.ElementType(t.Context()).Equal(CriterionObjectType()) {
+				t.Errorf("element type must be the criterion object, got %s", got.ElementType(t.Context()))
+			}
+		})
+	}
+}
+
+// TestCriteriaStateValue_StoredCriteriaWinOverAnyTarget pins that the target
+// only decides how to spell an empty read. Criteria Jamf Pro holds always reach
+// state, including on an import, which is how a group imported with a minimal
+// configuration keeps its criteria in the plan.
+func TestCriteriaStateValue_StoredCriteriaWinOverAnyTarget(t *testing.T) {
+	stored := []CriterionModel{{
+		Priority:              types.Int64Value(0),
+		Name:                  types.StringValue("Model"),
+		SearchType:            types.StringValue("like"),
+		Value:                 types.StringValue("MacBook"),
+		AndOr:                 types.StringValue("and"),
+		HasOpeningParenthesis: types.BoolValue(false),
+		HasClosingParenthesis: types.BoolValue(false),
+	}}
+	for label, target := range map[string]types.List{
+		"null":    types.ListNull(CriterionObjectType()),
+		"unknown": types.ListUnknown(CriterionObjectType()),
+	} {
+		t.Run(label, func(t *testing.T) {
+			got, diags := CriteriaStateValue(t.Context(), stored, target)
+			if diags.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+			models, diags := CriteriaModelsFromList(t.Context(), got)
+			if diags.HasError() {
+				t.Fatalf("decoding: %v", diags)
+			}
+			if len(models) != 1 || models[0].Name.ValueString() != "Model" {
+				t.Errorf("expected the stored criterion, got %+v", models)
+			}
+		})
+	}
+}

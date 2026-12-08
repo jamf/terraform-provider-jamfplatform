@@ -214,19 +214,23 @@ func (r *SmartMobileDeviceGroupResource) Create(ctx context.Context, req resourc
 	createCtx, cancel := context.WithTimeout(ctx, createTimeout)
 	defer cancel()
 
-	resolved, authored, dsDiags := criteria.ResolveDSGroupCriteria(createCtx, r.ldap, dsGroupObjectType, plan.Criteria)
+	planned, plannedDiags := criteria.CriteriaModelsFromList(createCtx, plan.Criteria)
+	resp.Diagnostics.Append(plannedDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	written, authored, dsDiags := criteria.ResolveDSGroupCriteria(createCtx, r.ldap, dsGroupObjectType, planned)
 	resp.Diagnostics.Append(dsDiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.Criteria = resolved
 
 	var (
 		readID         string
 		descriptionErr error
 	)
 
-	created, createErr := r.client.CreateSmartMobileDeviceGroupV2(createCtx, buildSmartMobileDeviceGroupInput(plan), true)
+	created, createErr := r.client.CreateSmartMobileDeviceGroupV2(createCtx, buildSmartMobileDeviceGroupInput(plan, written), true)
 	switch {
 	case createErr == nil:
 		if created == nil || created.ID == "" {
@@ -240,7 +244,7 @@ func (r *SmartMobileDeviceGroupResource) Create(ctx context.Context, req resourc
 		readID = created.ID
 
 	case fallbackApplies(createErr):
-		classicCreated, classicErr := r.classicClient.CreateMobileDeviceGroupByID(createCtx, newGroupID, buildClassicSmartMobileDeviceGroupInput(plan))
+		classicCreated, classicErr := r.classicClient.CreateMobileDeviceGroupByID(createCtx, newGroupID, buildClassicSmartMobileDeviceGroupInput(plan, written))
 		if classicErr != nil {
 			resp.Diagnostics.Append(r.withCreateConflictHint(progroups.FallbackWriteDiagnostics(writeLabel(), path.Root("site_id"), path.Empty(), createErr, classicErr), classicErr)...)
 			return
@@ -277,6 +281,9 @@ func (r *SmartMobileDeviceGroupResource) Create(ctx context.Context, req resourc
 
 	got, err := r.client.GetSmartMobileDeviceGroupV2(createCtx, readID)
 	if err != nil {
+		writtenList, writtenDiags := criteria.CriteriaStateValue(createCtx, criteria.RestoreAuthoredDSGroupCriteria(written, authored), plan.Criteria)
+		resp.Diagnostics.Append(writtenDiags...)
+		plan.Criteria = writtenList
 		if recoveryErr := recordCreatedGroup(createCtx, r.client, &plan, readID, resp); recoveryErr != nil {
 			resp.Diagnostics.AddError(
 				"Created the Jamf Pro "+writeLabel()+" but recorded nothing for it",
@@ -290,7 +297,11 @@ func (r *SmartMobileDeviceGroupResource) Create(ctx context.Context, req resourc
 		resp.Diagnostics.AddError("Error reading the created Jamf Pro "+writeLabel(), helpers.APIErrorDetail(err))
 		return
 	}
-	assignSmartMobileDeviceGroupResourceModel(&plan, got)
+	stored := criteria.RestoreAuthoredDSGroupCriteria(criteria.FlattenMobileDeviceSmartGroupCriteria(&got.Criteria), authored)
+	resp.Diagnostics.Append(assignSmartMobileDeviceGroupResourceModel(createCtx, &plan, got, stored)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	if plan.ID.IsNull() || plan.ID.IsUnknown() || plan.ID.ValueString() == "" {
 		resp.Diagnostics.AddError(
 			"Jamf Pro reported the created group without an identifier",
@@ -298,7 +309,6 @@ func (r *SmartMobileDeviceGroupResource) Create(ctx context.Context, req resourc
 		)
 		return
 	}
-	plan.Criteria = criteria.RestoreAuthoredDSGroupCriteria(plan.Criteria, authored)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, smartMobileDeviceGroupIdentityModel{ID: plan.ID})...)
 	if resp.Diagnostics.HasError() {
@@ -380,10 +390,17 @@ func (r *SmartMobileDeviceGroupResource) Read(ctx context.Context, req resource.
 		return
 	}
 
-	priorCriteria := state.Criteria
+	prior, priorDiags := criteria.CriteriaModelsFromList(readCtx, state.Criteria)
+	resp.Diagnostics.Append(priorDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	priorPlatformID := state.PlatformID
-	assignSmartMobileDeviceGroupResourceModel(&state, got)
-	state.Criteria = criteria.ReadbackDSGroupCriteria(readCtx, r.ldap, dsGroupObjectType, state.Criteria, priorCriteria)
+	stored := criteria.ReadbackDSGroupCriteria(readCtx, r.ldap, dsGroupObjectType, criteria.FlattenMobileDeviceSmartGroupCriteria(&got.Criteria), prior)
+	resp.Diagnostics.Append(assignSmartMobileDeviceGroupResourceModel(readCtx, &state, got, stored)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	platformID, platformDiags := resolvePlatformIDForRead(readCtx, r.client, r.pd, state.ID, priorPlatformID)
 	resp.Diagnostics.Append(platformDiags...)
@@ -400,7 +417,9 @@ func (r *SmartMobileDeviceGroupResource) Read(ctx context.Context, req resource.
 //
 // The write full-replaces the group's scalars and its criteria, and its response
 // is a narrower shape than the read, so state is taken from a following read
-// rather than from the write.
+// rather than from the write. A configuration that omits criteria plans the
+// stored list (criteria is Optional+Computed with UseStateForUnknown), and the
+// write sends it back, which is what keeps them; `criteria = []` is the clear.
 //
 // An update the endpoint refuses on a criterion or an operator is repeated
 // through the older group interface as ONE request carrying the name, the site
@@ -445,12 +464,16 @@ func (r *SmartMobileDeviceGroupResource) Update(ctx context.Context, req resourc
 		return
 	}
 
-	resolved, authored, dsDiags := criteria.ResolveDSGroupCriteria(updateCtx, r.ldap, dsGroupObjectType, plan.Criteria)
+	planned, plannedDiags := criteria.CriteriaModelsFromList(updateCtx, plan.Criteria)
+	resp.Diagnostics.Append(plannedDiags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	written, authored, dsDiags := criteria.ResolveDSGroupCriteria(updateCtx, r.ldap, dsGroupObjectType, planned)
 	resp.Diagnostics.Append(dsDiags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	plan.Criteria = resolved
 
 	var priorDescription types.String
 	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("description"), &priorDescription)...)
@@ -459,12 +482,12 @@ func (r *SmartMobileDeviceGroupResource) Update(ctx context.Context, req resourc
 	}
 
 	var descriptionErr error
-	if _, updateErr := r.client.UpdateSmartMobileDeviceGroupV2(updateCtx, plan.ID.ValueString(), buildSmartMobileDeviceGroupInput(plan)); updateErr != nil {
+	if _, updateErr := r.client.UpdateSmartMobileDeviceGroupV2(updateCtx, plan.ID.ValueString(), buildSmartMobileDeviceGroupInput(plan, written)); updateErr != nil {
 		if !fallbackApplies(updateErr) {
 			resp.Diagnostics.Append(progroups.WriteDiagnostics(updateErr, writeLabel(), path.Root("site_id"), path.Empty())...)
 			return
 		}
-		if classicErr := r.classicClient.UpdateMobileDeviceGroupByID(updateCtx, plan.ID.ValueString(), buildClassicSmartMobileDeviceGroupInput(plan)); classicErr != nil {
+		if classicErr := r.classicClient.UpdateMobileDeviceGroupByID(updateCtx, plan.ID.ValueString(), buildClassicSmartMobileDeviceGroupInput(plan, written)); classicErr != nil {
 			resp.Diagnostics.Append(progroups.FallbackWriteDiagnostics(writeLabel(), path.Root("site_id"), path.Empty(), updateErr, classicErr)...)
 			return
 		}
@@ -490,8 +513,11 @@ func (r *SmartMobileDeviceGroupResource) Update(ctx context.Context, req resourc
 		resp.Diagnostics.AddError("Error reading the updated Jamf Pro "+writeLabel(), helpers.APIErrorDetail(err))
 		return
 	}
-	assignSmartMobileDeviceGroupResourceModel(&plan, got)
-	plan.Criteria = criteria.RestoreAuthoredDSGroupCriteria(plan.Criteria, authored)
+	stored := criteria.RestoreAuthoredDSGroupCriteria(criteria.FlattenMobileDeviceSmartGroupCriteria(&got.Criteria), authored)
+	resp.Diagnostics.Append(assignSmartMobileDeviceGroupResourceModel(updateCtx, &plan, got, stored)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, smartMobileDeviceGroupIdentityModel{ID: plan.ID})...)
 	if resp.Diagnostics.HasError() {

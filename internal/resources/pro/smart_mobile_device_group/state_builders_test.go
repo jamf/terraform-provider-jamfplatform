@@ -13,6 +13,31 @@ import (
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
 )
 
+// assignRead runs the resource state builder over got the way Read does when
+// there is no directory-service group criterion to restore, failing the test on
+// a diagnostic.
+func assignRead(t *testing.T, state *SmartMobileDeviceGroupResourceModel, got *pro.SmartGroupDetailV2) {
+	t.Helper()
+	var stored []criteria.CriterionModel
+	if got != nil {
+		stored = criteria.FlattenMobileDeviceSmartGroupCriteria(&got.Criteria)
+	}
+	if diags := assignSmartMobileDeviceGroupResourceModel(t.Context(), state, got, stored); diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+}
+
+// stateCriteria decodes the criteria list of a model, failing the test on a
+// decode error.
+func stateCriteria(t *testing.T, model SmartMobileDeviceGroupResourceModel) []criteria.CriterionModel {
+	t.Helper()
+	models, diags := criteria.CriteriaModelsFromList(t.Context(), model.Criteria)
+	if diags.HasError() {
+		t.Fatalf("decoding criteria: %v", diags)
+	}
+	return models
+}
+
 // wireCriterion builds one criterion as the read reports it.
 func wireCriterion(name, searchType, value string, priority int) pro.MobileDeviceSmartGroupCriteriaV2 {
 	no := false
@@ -31,7 +56,7 @@ func TestAssignResourceModel_MapsTheRead(t *testing.T) {
 	state := SmartMobileDeviceGroupResourceModel{
 		Description: types.StringUnknown(),
 	}
-	assignSmartMobileDeviceGroupResourceModel(&state, &pro.SmartGroupDetailV2{
+	assignRead(t, &state, &pro.SmartGroupDetailV2{
 		Count:            42,
 		GroupID:          "19",
 		GroupName:        "Supervised iPads",
@@ -54,8 +79,8 @@ func TestAssignResourceModel_MapsTheRead(t *testing.T) {
 	if state.SiteID.ValueString() != "7" {
 		t.Errorf("site_id: got %q", state.SiteID.ValueString())
 	}
-	if len(state.Criteria) != 1 || state.Criteria[0].Name.ValueString() != "Model" {
-		t.Errorf("criteria did not flatten: %+v", state.Criteria)
+	if read := stateCriteria(t, state); len(read) != 1 || read[0].Name.ValueString() != "Model" {
+		t.Errorf("criteria did not flatten: %+v", read)
 	}
 	// The read carries a membership count and the resource model has nowhere to
 	// put it, on purpose.
@@ -70,7 +95,7 @@ func TestAssignResourceModel_MapsTheRead(t *testing.T) {
 func TestAssignResourceModel_NoSiteCollapsesToTheSentinel(t *testing.T) {
 	for name, wire := range map[string]string{"sentinel": progroups.NoSiteID, "empty": ""} {
 		state := SmartMobileDeviceGroupResourceModel{}
-		assignSmartMobileDeviceGroupResourceModel(&state, &pro.SmartGroupDetailV2{GroupID: "1", SiteID: wire})
+		assignRead(t, &state, &pro.SmartGroupDetailV2{GroupID: "1", SiteID: wire})
 		if state.SiteID.ValueString() != progroups.NoSiteID {
 			t.Errorf("%s site: got %q, want %q", name, state.SiteID.ValueString(), progroups.NoSiteID)
 		}
@@ -82,13 +107,13 @@ func TestAssignResourceModel_NoSiteCollapsesToTheSentinel(t *testing.T) {
 // means it, and the read cannot tell that from never having set it.
 func TestAssignResourceModel_KeepsAnAuthoredEmptyDescription(t *testing.T) {
 	state := SmartMobileDeviceGroupResourceModel{Description: types.StringValue("")}
-	assignSmartMobileDeviceGroupResourceModel(&state, &pro.SmartGroupDetailV2{GroupID: "1", GroupDescription: ""})
+	assignRead(t, &state, &pro.SmartGroupDetailV2{GroupID: "1", GroupDescription: ""})
 	if state.Description.IsNull() {
 		t.Error("an authored empty description must survive the read")
 	}
 
 	unset := SmartMobileDeviceGroupResourceModel{Description: types.StringUnknown()}
-	assignSmartMobileDeviceGroupResourceModel(&unset, &pro.SmartGroupDetailV2{GroupID: "1", GroupDescription: ""})
+	assignRead(t, &unset, &pro.SmartGroupDetailV2{GroupID: "1", GroupDescription: ""})
 	if !unset.Description.IsNull() {
 		t.Errorf("an unset description should settle as null, got %q", unset.Description.ValueString())
 	}
@@ -96,21 +121,52 @@ func TestAssignResourceModel_KeepsAnAuthoredEmptyDescription(t *testing.T) {
 
 // TestAssignResourceModel_EmptyCriteriaKeepTheAuthoredShape is the difference
 // between `criteria = []` settling and never settling. The read reports no
-// criteria the same way either way, so the authored shape decides.
+// criteria the same way either way, so the authored shape decides: an empty
+// list stays empty, and an omitted one, null on a refresh or unknown on a
+// create, settles as null.
 func TestAssignResourceModel_EmptyCriteriaKeepTheAuthoredShape(t *testing.T) {
-	authoredEmpty := SmartMobileDeviceGroupResourceModel{Criteria: []criteria.CriterionModel{}}
-	assignSmartMobileDeviceGroupResourceModel(&authoredEmpty, &pro.SmartGroupDetailV2{GroupID: "1"})
-	if authoredEmpty.Criteria == nil {
+	empty, diags := criteria.CriteriaListValue(t.Context(), nil)
+	if diags.HasError() {
+		t.Fatalf("building the empty list: %v", diags)
+	}
+	authoredEmpty := SmartMobileDeviceGroupResourceModel{Criteria: empty}
+	assignRead(t, &authoredEmpty, &pro.SmartGroupDetailV2{GroupID: "1"})
+	if authoredEmpty.Criteria.IsNull() || authoredEmpty.Criteria.IsUnknown() {
 		t.Error("an authored empty list must stay an empty list")
 	}
-	if len(authoredEmpty.Criteria) != 0 {
-		t.Errorf("expected no criteria, got %d", len(authoredEmpty.Criteria))
+	if len(authoredEmpty.Criteria.Elements()) != 0 {
+		t.Errorf("expected no criteria, got %d", len(authoredEmpty.Criteria.Elements()))
 	}
 
-	absent := SmartMobileDeviceGroupResourceModel{}
-	assignSmartMobileDeviceGroupResourceModel(&absent, &pro.SmartGroupDetailV2{GroupID: "1"})
-	if absent.Criteria != nil {
-		t.Error("an absent list must stay absent")
+	for label, omitted := range map[string]types.List{
+		"on a refresh": types.ListNull(criteria.CriterionObjectType()),
+		"on a create":  types.ListUnknown(criteria.CriterionObjectType()),
+		"on an import": {},
+	} {
+		absent := SmartMobileDeviceGroupResourceModel{Criteria: omitted}
+		assignRead(t, &absent, &pro.SmartGroupDetailV2{GroupID: "1"})
+		if !absent.Criteria.IsNull() {
+			t.Errorf("an omitted list %s must settle as null, got %v", label, absent.Criteria)
+		}
+	}
+}
+
+// TestAssignResourceModel_ImportKeepsTheStoredCriteria is the read half of
+// issue #602. An import arrives with nothing in state, and the criteria Jamf Pro
+// holds must reach state, because the plan modifier then carries them into the
+// plan of a configuration that omits the attribute and the write sends them back
+// instead of clearing them.
+func TestAssignResourceModel_ImportKeepsTheStoredCriteria(t *testing.T) {
+	state := SmartMobileDeviceGroupResourceModel{ID: types.StringValue("19")}
+	assignRead(t, &state, &pro.SmartGroupDetailV2{
+		GroupID: "19",
+		Criteria: []pro.MobileDeviceSmartGroupCriteriaV2{
+			wireCriterion("Model", "like", "iPad", 0),
+			wireCriterion("Supervised", "is", "true", 1),
+		},
+	})
+	if read := stateCriteria(t, state); len(read) != 2 || read[1].Name.ValueString() != "Supervised" {
+		t.Errorf("an import must hydrate every stored criterion, got %+v", read)
 	}
 }
 
@@ -118,7 +174,7 @@ func TestAssignResourceModel_EmptyCriteriaKeepTheAuthoredShape(t *testing.T) {
 // path that would otherwise lose the resource id: a response without groupId.
 func TestAssignResourceModel_KeepsTheIdentifierWhenTheReadOmitsIt(t *testing.T) {
 	state := SmartMobileDeviceGroupResourceModel{ID: types.StringValue("19")}
-	assignSmartMobileDeviceGroupResourceModel(&state, &pro.SmartGroupDetailV2{GroupName: "Group"})
+	assignRead(t, &state, &pro.SmartGroupDetailV2{GroupName: "Group"})
 	if state.ID.ValueString() != "19" {
 		t.Errorf("id should be kept, got %q", state.ID.ValueString())
 	}
@@ -126,7 +182,7 @@ func TestAssignResourceModel_KeepsTheIdentifierWhenTheReadOmitsIt(t *testing.T) 
 
 func TestAssignResourceModel_NilReadIsANoOp(t *testing.T) {
 	state := SmartMobileDeviceGroupResourceModel{ID: types.StringValue("19")}
-	assignSmartMobileDeviceGroupResourceModel(&state, nil)
+	assignRead(t, &state, nil)
 	if state.ID.ValueString() != "19" {
 		t.Error("a nil read must change nothing")
 	}

@@ -181,7 +181,7 @@ func runCreate(t *testing.T, f *fakeDeviceGroups) (resource.CreateResponse, *pro
 		Description: types.StringNull(),
 		DeviceType:  types.StringValue("computer"),
 		GroupType:   types.StringValue("smart"),
-		Criteria: []DeviceGroupCriteriaModel{{
+		Criteria: criteriaList(t, []DeviceGroupCriteriaModel{{
 			Order:                 types.Int64Value(0),
 			AttributeName:         types.StringValue("Serial Number"),
 			Operator:              types.StringValue("like"),
@@ -189,7 +189,7 @@ func runCreate(t *testing.T, f *fakeDeviceGroups) (resource.CreateResponse, *pro
 			JoinType:              types.StringValue("and"),
 			HasOpeningParenthesis: types.BoolNull(),
 			HasClosingParenthesis: types.BoolNull(),
-		}},
+		}}),
 		Members:     types.SetNull(types.StringType),
 		MemberCount: types.Int64Unknown(),
 		Timeouts:    helpers.NewResourceTimeoutsNullValue(deviceGroupTimeoutAttributeTypes),

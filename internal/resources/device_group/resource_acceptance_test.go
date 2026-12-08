@@ -165,6 +165,130 @@ func TestAccResource_DeviceGroup_SmartComputer(t *testing.T) {
 	})
 }
 
+// retainAddress is the resource the criteria split-ownership tests manage.
+const retainAddress = "jamfplatform_device_group.retain"
+
+// smartComputerGroupConfig renders a smart computer device group with no
+// description, so an import with the same configuration has nothing but the
+// criteria to disagree about. criteria is the attribute's HCL, or "" to omit it.
+func smartComputerGroupConfig(name, criteria string) string {
+	return fmt.Sprintf(`
+		resource "jamfplatform_device_group" "retain" {
+			name        = %q
+			group_type  = "smart"
+			device_type = "computer"
+			%s
+		}
+	`, name, criteria)
+}
+
+// twoCriteria is the criteria the split-ownership test starts with. The second
+// joins with `or`, a value the and_or default would otherwise overwrite.
+const twoCriteria = `criteria = [
+				{
+					criteria = "Operating System Version"
+					operator = "like"
+					value    = "26."
+				},
+				{
+					criteria = "Serial Number"
+					operator = "is"
+					value    = "TFACCRETAIN01"
+					and_or   = "or"
+				},
+			]`
+
+// checkLiveDeviceGroupCriteriaCount asserts how many criteria Jamf holds for
+// the group, which state cannot show on its own: a retained list and a list the
+// write sent back look the same there.
+func checkLiveDeviceGroupCriteriaCount(t *testing.T, want int) resource.TestCheckFunc {
+	client := devicegroups.New(testhelpers.NewAcceptanceClient(t))
+	return testhelpers.CheckLiveObject(retainAddress,
+		func(ctx context.Context, id string) (*devicegroups.DeviceGroupReadRepresentationV1, error) {
+			return client.GetDeviceGroup(ctx, id)
+		},
+		func(got *devicegroups.DeviceGroupReadRepresentationV1) error {
+			return testhelpers.RequireEqual("criteria count", want, len(testhelpers.Deref(got.Criteria)))
+		})
+}
+
+// TestAccResource_DeviceGroup_CriteriaSplitOwnership is the acceptance half of
+// issue #603. Omitting a smart group's criteria must keep what Jamf holds,
+// through an update and through an import with a configuration naming only the
+// group, its type and its device type, which must plan no change: before the
+// fix that plan proposed `criteria -> null` and every apply failed with
+// "inconsistent result". `criteria = []` is then the only way to clear them,
+// and it must settle, where it used to send null and clear nothing.
+func TestAccResource_DeviceGroup_CriteriaSplitOwnership(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-smart-retain-" + suffix
+	renamed := "tf-acc-smart-retain-renamed-" + suffix
+
+	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_5_0),
+		},
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDeviceGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: smartComputerGroupConfig(name, twoCriteria),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(retainAddress, "criteria.#", "2"),
+					checkLiveDeviceGroupCriteriaCount(t, 2),
+				),
+			},
+			{
+				Config: smartComputerGroupConfig(renamed, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(retainAddress, "name", renamed),
+					resource.TestCheckResourceAttr(retainAddress, "criteria.#", "2"),
+					resource.TestCheckResourceAttr(retainAddress, "criteria.1.and_or", "or"),
+					checkLiveDeviceGroupCriteriaCount(t, 2),
+				),
+			},
+			{
+				Config:          smartComputerGroupConfig(renamed, ""),
+				ResourceName:    retainAddress,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+			},
+			{
+				Config: smartComputerGroupConfig(renamed, "criteria = []"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(retainAddress, "criteria.#", "0"),
+					checkLiveDeviceGroupCriteriaCount(t, 0),
+				),
+			},
+		},
+	})
+}
+
+// TestAccResource_DeviceGroup_SmartWithoutCriteria creates a smart group whose
+// configuration never mentions criteria. The attribute is Optional+Computed, so
+// it plans unknown on this create, and nothing short of a real apply proves the
+// resource decodes that and settles it to null.
+func TestAccResource_DeviceGroup_SmartWithoutCriteria(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-smart-nocriteria-" + suffix
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDeviceGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: smartComputerGroupConfig(name, ""),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(retainAddress, "criteria.#"),
+					checkLiveDeviceGroupCriteriaCount(t, 0),
+				),
+			},
+		},
+	})
+}
+
 func TestAccResource_DeviceGroup_SmartMobile(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()

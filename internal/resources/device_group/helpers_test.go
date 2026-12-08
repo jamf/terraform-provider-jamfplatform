@@ -19,17 +19,40 @@ import (
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
 
+// criteriaList builds the model's criteria list from models, failing the test
+// on a conversion error. A nil slice builds an empty list, not null.
+func criteriaList(t *testing.T, models []DeviceGroupCriteriaModel) types.List {
+	t.Helper()
+	empty := types.ListValueMust(deviceGroupCriterionObjectType, nil)
+	list, diags := deviceGroupCriteriaListValue(t.Context(), models, empty)
+	if diags.HasError() {
+		t.Fatalf("building the criteria list: %v", diags)
+	}
+	return list
+}
+
+// listedCriteria decodes the model's criteria list, failing the test on a
+// decode error.
+func listedCriteria(t *testing.T, list types.List) []DeviceGroupCriteriaModel {
+	t.Helper()
+	models, diags := deviceGroupCriteriaModels(t.Context(), list)
+	if diags.HasError() {
+		t.Fatalf("decoding criteria: %v", diags)
+	}
+	return models
+}
+
 func TestValidateDeviceGroupPlan_SmartGroup(t *testing.T) {
 	plan := &DeviceGroupResourceModel{
 		GroupType: types.StringValue("smart"),
-		Criteria: []DeviceGroupCriteriaModel{
+		Criteria: criteriaList(t, []DeviceGroupCriteriaModel{
 			{
 				AttributeName:  types.StringValue("Device Name"),
 				Operator:       types.StringValue("like"),
 				AttributeValue: types.StringValue("Mac"),
 				JoinType:       types.StringValue("and"),
 			},
-		},
+		}),
 		Members: types.SetNull(types.StringType),
 	}
 
@@ -41,7 +64,7 @@ func TestValidateDeviceGroupPlan_SmartGroup(t *testing.T) {
 func TestValidateDeviceGroupPlan_SmartGroupNoCriteria(t *testing.T) {
 	plan := &DeviceGroupResourceModel{
 		GroupType: types.StringValue("smart"),
-		Criteria:  nil,
+		Criteria:  types.ListNull(deviceGroupCriterionObjectType),
 		Members:   types.SetNull(types.StringType),
 	}
 
@@ -54,13 +77,13 @@ func TestValidateDeviceGroupPlan_SmartGroupWithMembers(t *testing.T) {
 	members, _ := types.SetValueFrom(context.TODO(), types.StringType, []string{"device-1"})
 	plan := &DeviceGroupResourceModel{
 		GroupType: types.StringValue("smart"),
-		Criteria: []DeviceGroupCriteriaModel{
+		Criteria: criteriaList(t, []DeviceGroupCriteriaModel{
 			{
 				AttributeName:  types.StringValue("Device Name"),
 				Operator:       types.StringValue("like"),
 				AttributeValue: types.StringValue("Mac"),
 			},
-		},
+		}),
 		Members: members,
 	}
 
@@ -88,13 +111,13 @@ func TestValidateDeviceGroupPlan_StaticGroup(t *testing.T) {
 func TestValidateDeviceGroupPlan_StaticGroupWithCriteria(t *testing.T) {
 	plan := &DeviceGroupResourceModel{
 		GroupType: types.StringValue("static"),
-		Criteria: []DeviceGroupCriteriaModel{
+		Criteria: criteriaList(t, []DeviceGroupCriteriaModel{
 			{
 				AttributeName:  types.StringValue("Device Name"),
 				Operator:       types.StringValue("like"),
 				AttributeValue: types.StringValue("Mac"),
 			},
-		},
+		}),
 		Members: types.SetNull(types.StringType),
 	}
 
@@ -502,6 +525,7 @@ func TestRead_RefreshLeavesAnUndeclaredDescriptionNull(t *testing.T) {
 		Description: types.StringNull(),
 		DeviceType:  types.StringValue("computer"),
 		GroupType:   types.StringValue("smart"),
+		Criteria:    types.ListNull(deviceGroupCriterionObjectType),
 		Members:     types.SetNull(types.StringType),
 		MemberCount: types.Int64Value(0),
 		Timeouts:    helpers.NewResourceTimeoutsNullValue(deviceGroupTimeoutAttributeTypes),
@@ -524,5 +548,102 @@ func TestRead_RefreshLeavesAnUndeclaredDescriptionNull(t *testing.T) {
 	}
 	if !state.Description.IsNull() {
 		t.Errorf("description = %q, want null: an undeclared attribute stays unmanaged on refresh", state.Description.ValueString())
+	}
+}
+
+// TestCriteriaForWrite_SendsWhatThePlanSays pins the update body issue #603
+// turned on. JSON null leaves a smart group's criteria alone and an empty array
+// clears them (wire probe, 2026-11-30), so a null or unknown plan must send
+// null, a known empty list must send `[]` rather than the null it used to, and
+// a list must send the list.
+func TestCriteriaForWrite_SendsWhatThePlanSays(t *testing.T) {
+	stored := []DeviceGroupCriteriaModel{criterion("Device Name", "like", "Mac")}
+	cases := map[string]struct {
+		planned types.List
+		wire    []DeviceGroupCriteriaModel
+		want    string
+	}{
+		"a null plan":         {types.ListNull(deviceGroupCriterionObjectType), nil, `"criteria":null`},
+		"an unknown plan":     {types.ListUnknown(deviceGroupCriterionObjectType), nil, `"criteria":null`},
+		"criteria = []":       {criteriaList(t, nil), []DeviceGroupCriteriaModel{}, `"criteria":[]`},
+		"the carried list":    {criteriaList(t, stored), stored, `"attributeName":"Device Name"`},
+		"an empty wire slice": {criteriaList(t, nil), nil, `"criteria":[]`},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			body, err := json.Marshal(devicegroups.DeviceGroupUpdateRepresentationV1{Criteria: criteriaForWrite(tc.planned, tc.wire)})
+			if err != nil {
+				t.Fatalf("marshalling: %v", err)
+			}
+			if !strings.Contains(string(body), tc.want) {
+				t.Errorf("body %s must contain %s", body, tc.want)
+			}
+		})
+	}
+}
+
+// settleMemberCountPlan runs settleMemberCount over a plan built from planned
+// against a prior state built from prior, and returns the member_count planned.
+func settleMemberCountPlan(t *testing.T, prior, planned DeviceGroupResourceModel) types.Int64 {
+	t.Helper()
+	ctx := t.Context()
+	var schemaResp resource.SchemaResponse
+	(&DeviceGroupResource{}).Schema(ctx, resource.SchemaRequest{}, &schemaResp)
+	state := tfsdk.State{Schema: schemaResp.Schema}
+	if diags := state.Set(ctx, &prior); diags.HasError() {
+		t.Fatalf("building the state: %v", diags)
+	}
+	plan := tfsdk.Plan{Schema: schemaResp.Schema}
+	if diags := plan.Set(ctx, &planned); diags.HasError() {
+		t.Fatalf("building the plan: %v", diags)
+	}
+	resp := resource.ModifyPlanResponse{Plan: plan}
+	settleMemberCount(ctx, resource.ModifyPlanRequest{Plan: plan, State: state}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	var got types.Int64
+	if diags := resp.Plan.GetAttribute(ctx, path.Root("member_count"), &got); diags.HasError() {
+		t.Fatalf("reading the planned member_count: %v", diags)
+	}
+	return got
+}
+
+// TestSettleMemberCount_PlansTheStoredCountOnlyOnANoOp is issue #603's import
+// with a minimal configuration. Omitting criteria plans the stored list back,
+// which leaves a plan equal to state but for an unknown member_count, and that
+// must settle to the stored count so the plan is empty. Any plan that changes
+// something else keeps member_count unknown, because the apply that follows
+// reads a count Jamf may have moved.
+func TestSettleMemberCount_PlansTheStoredCountOnlyOnANoOp(t *testing.T) {
+	prior := DeviceGroupResourceModel{
+		ID:          types.StringValue(readTestGroupID),
+		JamfProID:   types.StringValue("41"),
+		Name:        types.StringValue("tf-acc-settle"),
+		Description: types.StringNull(),
+		DeviceType:  types.StringValue("computer"),
+		GroupType:   types.StringValue("smart"),
+		Criteria:    criteriaList(t, []DeviceGroupCriteriaModel{criterion("Device Name", "like", "Mac")}),
+		Members:     types.SetNull(types.StringType),
+		MemberCount: types.Int64Value(37),
+		Timeouts:    helpers.NewResourceTimeoutsNullValue(deviceGroupTimeoutAttributeTypes),
+	}
+
+	noOp := prior
+	noOp.MemberCount = types.Int64Unknown()
+	if got := settleMemberCountPlan(t, prior, noOp); !got.Equal(types.Int64Value(37)) {
+		t.Errorf("a plan equal to state but for member_count must plan the stored count, got %s", got)
+	}
+
+	renamed := noOp
+	renamed.Name = types.StringValue("tf-acc-settle-renamed")
+	if got := settleMemberCountPlan(t, prior, renamed); !got.IsUnknown() {
+		t.Errorf("a rename must keep member_count unknown, got %s", got)
+	}
+
+	recriteria := noOp
+	recriteria.Criteria = criteriaList(t, []DeviceGroupCriteriaModel{criterion("Device Name", "like", "MacBook")})
+	if got := settleMemberCountPlan(t, prior, recriteria); !got.IsUnknown() {
+		t.Errorf("a criteria change must keep member_count unknown, got %s", got)
 	}
 }

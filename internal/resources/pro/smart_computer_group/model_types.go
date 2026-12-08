@@ -15,14 +15,20 @@ import (
 
 // SmartComputerGroupResourceModel is the Terraform resource model for a Jamf Pro
 // smart computer group.
+//
+// Criteria is a types.List of criteria.CriterionObjectType rather than a Go
+// slice because the attribute is Optional+Computed: a create that omits it plans
+// it unknown, and a slice cannot hold an unknown (STYLE_GUIDE §Computed nested
+// collections). criteria.CriteriaModelsFromList and criteria.CriteriaStateValue
+// convert at the edges, so the shared criterion helpers keep taking slices.
 type SmartComputerGroupResourceModel struct {
-	ID          types.String              `tfsdk:"id"`
-	PlatformID  types.String              `tfsdk:"platform_id"`
-	Name        types.String              `tfsdk:"name"`
-	Description types.String              `tfsdk:"description"`
-	SiteID      types.String              `tfsdk:"site_id"`
-	Criteria    []criteria.CriterionModel `tfsdk:"criteria"`
-	Timeouts    resourceTimeouts.Value    `tfsdk:"timeouts"`
+	ID          types.String           `tfsdk:"id"`
+	PlatformID  types.String           `tfsdk:"platform_id"`
+	Name        types.String           `tfsdk:"name"`
+	Description types.String           `tfsdk:"description"`
+	SiteID      types.String           `tfsdk:"site_id"`
+	Criteria    types.List             `tfsdk:"criteria"`
+	Timeouts    resourceTimeouts.Value `tfsdk:"timeouts"`
 }
 
 // SmartComputerGroupDataSourceModel is the Terraform model for the singular data

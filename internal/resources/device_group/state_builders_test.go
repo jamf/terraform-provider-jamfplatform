@@ -119,17 +119,78 @@ func TestAssignDeviceGroupModel_SmartGroup(t *testing.T) {
 	if !model.Members.IsNull() {
 		t.Error("expected Members to be null for smart group")
 	}
-	if len(model.Criteria) != 1 {
-		t.Fatalf("expected 1 criterion, got %d", len(model.Criteria))
+	read := listedCriteria(t, model.Criteria)
+	if len(read) != 1 {
+		t.Fatalf("expected 1 criterion, got %d", len(read))
 	}
-	if model.Criteria[0].AttributeName.ValueString() != "Device Name" {
-		t.Errorf("expected criterion attribute 'Device Name', got %q", model.Criteria[0].AttributeName.ValueString())
+	if read[0].AttributeName.ValueString() != "Device Name" {
+		t.Errorf("expected criterion attribute 'Device Name', got %q", read[0].AttributeName.ValueString())
 	}
-	if model.Criteria[0].Operator.ValueString() != "like" {
-		t.Errorf("expected operator 'like', got %q", model.Criteria[0].Operator.ValueString())
+	if read[0].Operator.ValueString() != "like" {
+		t.Errorf("expected operator 'like', got %q", read[0].Operator.ValueString())
 	}
 	if model.MemberCount.ValueInt64() != 50 {
 		t.Errorf("expected MemberCount 50, got %d", model.MemberCount.ValueInt64())
+	}
+}
+
+// TestAssignDeviceGroupModel_KeepsTheSpellingOfNoCriteria pins the convergence
+// rules issue #603 depends on. The read reports a group with no criteria the
+// same way whether the configuration wrote `criteria = []` or omitted the
+// attribute, so an authored empty list must settle as an empty list, and an
+// omitted one, unknown on a create or null on a refresh, as null.
+func TestAssignDeviceGroupModel_KeepsTheSpellingOfNoCriteria(t *testing.T) {
+	cases := map[string]struct {
+		target   types.List
+		wantNull bool
+	}{
+		"criteria = []":        {criteriaList(t, nil), false},
+		"omitted on a refresh": {types.ListNull(deviceGroupCriterionObjectType), true},
+		"omitted on a create":  {types.ListUnknown(deviceGroupCriterionObjectType), true},
+		"an import":            {types.List{}, true},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			model := &DeviceGroupResourceModel{Members: types.SetNull(types.StringType), Criteria: tc.target}
+			grp := &devicegroups.DeviceGroupReadRepresentationV1{ID: "grp-5", Name: "Smart Group", DeviceType: "COMPUTER", GroupType: "SMART"}
+			if diags := assignDeviceGroupModel(t.Context(), model, grp, nil, false, true); diags.HasError() {
+				t.Fatalf("unexpected diagnostics: %v", diags)
+			}
+			if model.Criteria.IsUnknown() {
+				t.Fatal("state must never hold an unknown criteria list")
+			}
+			if model.Criteria.IsNull() != tc.wantNull {
+				t.Errorf("null = %v, want %v", model.Criteria.IsNull(), tc.wantNull)
+			}
+			if !model.Criteria.IsNull() && len(model.Criteria.Elements()) != 0 {
+				t.Errorf("expected no criteria, got %d", len(model.Criteria.Elements()))
+			}
+		})
+	}
+}
+
+// TestAssignDeviceGroupModel_ImportKeepsTheStoredCriteria is the read half of
+// issue #603. An import arrives with nothing in state, and the criteria the
+// group holds must reach state, because the plan modifier then carries them into
+// the plan of a configuration that omits the attribute, which therefore plans no
+// change.
+func TestAssignDeviceGroupModel_ImportKeepsTheStoredCriteria(t *testing.T) {
+	model := &DeviceGroupResourceModel{Members: types.SetNull(types.StringType)}
+	grp := &devicegroups.DeviceGroupReadRepresentationV1{
+		ID:         "grp-6",
+		Name:       "Smart Group",
+		DeviceType: "COMPUTER",
+		GroupType:  "SMART",
+		Criteria: &[]devicegroups.DeviceGroupCriteriaRepresentationV1{
+			{Order: 0, AttributeName: "Device Name", Operator: "LIKE", AttributeValue: "Mac", JoinType: "AND"},
+			{Order: 1, AttributeName: "Model", Operator: "LIKE", AttributeValue: "MacBook", JoinType: "OR"},
+		},
+	}
+	if diags := assignDeviceGroupModel(t.Context(), model, grp, nil, false, true); diags.HasError() {
+		t.Fatalf("unexpected diagnostics: %v", diags)
+	}
+	if read := listedCriteria(t, model.Criteria); len(read) != 2 || read[1].JoinType.ValueString() != "or" {
+		t.Errorf("an import must hydrate every stored criterion, got %+v", read)
 	}
 }
 

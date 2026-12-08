@@ -8,6 +8,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/impact"
@@ -45,20 +46,24 @@ func (r *SmartComputerGroupResource) reportMembershipImpact(ctx context.Context,
 		return
 	}
 
-	var plan, state SmartComputerGroupResourceModel
+	var plan, state membershipInputs
 	if !creating {
-		if diags := req.State.Get(ctx, &state); diags.HasError() {
+		read, ok := membershipInputsFrom(ctx, req.State)
+		if !ok {
 			return
 		}
+		state = read
 	}
 	if !destroying {
-		if diags := req.Plan.Get(ctx, &plan); diags.HasError() {
+		read, ok := membershipInputsFrom(ctx, req.Plan)
+		if !ok {
 			return
 		}
+		plan = read
 	}
 
 	if len(suppressed) > 0 {
-		plan.Criteria = suppressed
+		plan.criteria = suppressed
 	}
 
 	action := impact.ActionUpdate
@@ -78,13 +83,39 @@ func (r *SmartComputerGroupResource) reportMembershipImpact(ctx context.Context,
 	})...)
 }
 
+// membershipInputs is the part of a plan or a prior state that decides who is
+// in the group: the criteria, decoded, and the site. settled is false while the
+// criteria list is unknown, or holds an element that is, which happens when the
+// configuration derives them from something not yet created.
+type membershipInputs struct {
+	criteria []criteria.CriterionModel
+	settled  bool
+	siteID   types.String
+}
+
+// membershipInputsFrom reads the membership inputs out of one side of a plan,
+// attribute by attribute, so an unknown criteria list defers instead of failing
+// the decode. ok is false when either attribute cannot be read, and the caller
+// then raises no alert, as it did when the whole model failed to decode.
+func membershipInputsFrom(ctx context.Context, from criteria.AttributeSource) (membershipInputs, bool) {
+	models, settled, diags := criteria.CriteriaAtPlanTime(ctx, from, path.Root("criteria"))
+	if diags.HasError() {
+		return membershipInputs{}, false
+	}
+	var siteID types.String
+	if diags := from.GetAttribute(ctx, path.Root("site_id"), &siteID); diags.HasError() {
+		return membershipInputs{}, false
+	}
+	return membershipInputs{criteria: models, settled: settled, siteID: siteID}, true
+}
+
 // membershipFor describes how this plan changes the group's membership.
 //
 // Neither figure is ever reported. The membership after the change is Jamf Pro's
 // to derive from the criteria, so Undetermined always carries the reason; and the
 // group read carries no membership count, so there is no current figure either
 // and fetching one would cost a request per group on every plan.
-func membershipFor(plan, state SmartComputerGroupResourceModel) impact.Membership {
+func membershipFor(plan, state membershipInputs) impact.Membership {
 	return impact.Membership{
 		Noun:         progroups.MemberNoun(deviceType),
 		Undetermined: impact.CriteriaUndetermined,
@@ -102,8 +133,10 @@ func membershipFor(plan, state SmartComputerGroupResourceModel) impact.Membershi
 //
 // Deliberately not a change: a rename, and a description edit. Jamf Pro's own
 // criteria impact alert fires on a membership edit and not on either of those.
-func membershipChanging(plan, state SmartComputerGroupResourceModel) bool {
-	return criteriaDiffer(plan.Criteria, state.Criteria) || !plan.SiteID.Equal(state.SiteID)
+//
+// Criteria not yet known count as a change, since nothing says they are not one.
+func membershipChanging(plan, state membershipInputs) bool {
+	return !plan.settled || criteriaDiffer(plan.criteria, state.criteria) || !plan.siteID.Equal(state.siteID)
 }
 
 // criteriaDiffer reports whether two criteria lists describe different

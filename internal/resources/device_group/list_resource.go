@@ -206,8 +206,14 @@ func (r *DeviceGroupListResource) List(ctx context.Context, req list.ListRequest
 			// "member of" criterion id back to the group name (11.29 read regression)
 			// so `terraform query -generate-config-out` emits names, not ids.
 			groupRefCtx, cancelGroupRef := context.WithTimeout(ctx, defaultItemReadTimeout)
-			state.Criteria = readbackGroupRefCriteria(groupRefCtx, r.groupRef, dsObjectType(state.DeviceType.ValueString()), state.Criteria, nil)
+			result.Diagnostics.Append(rewriteCriteria(groupRefCtx, &state.Criteria, func(read []DeviceGroupCriteriaModel) []DeviceGroupCriteriaModel {
+				return readbackGroupRefCriteria(groupRefCtx, r.groupRef, dsObjectType(state.DeviceType.ValueString()), read, nil)
+			})...)
 			cancelGroupRef()
+			if result.Diagnostics.HasError() {
+				stream.Results = list.ListResultsStreamDiagnostics(result.Diagnostics)
+				return
+			}
 
 			proIDCtx, cancelProID := context.WithTimeout(ctx, defaultItemReadTimeout)
 			jamfProID, jamfProDiags := resolveJamfProID(proIDCtx, r.proClient, r.pd, detail.ID)

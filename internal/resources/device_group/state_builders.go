@@ -14,11 +14,22 @@ import (
 )
 
 // assignDeviceGroupModel maps API representation to Terraform model, respecting managed fields.
+//
+// The criteria the read reports always reach state, so an import hydrates them
+// and the plan modifier can carry them into the plan of a configuration that
+// omits the attribute (issue #603). model's own criteria list, before this
+// call, decides two things: each element's reconcile, and whether an empty read
+// is recorded as `[]` or null (deviceGroupCriteriaListValue).
 func assignDeviceGroupModel(ctx context.Context, model *DeviceGroupResourceModel, grp *devicegroups.DeviceGroupReadRepresentationV1, members []string, manageMembers bool, manageDescription bool) diag.Diagnostics {
 	var diags diag.Diagnostics
 
 	prevDescription := model.Description
-	prevCriteria := model.Criteria
+	prevCriteriaList := model.Criteria
+	prevCriteria, prevDiags := deviceGroupCriteriaModels(ctx, prevCriteriaList)
+	diags.Append(prevDiags...)
+	if diags.HasError() {
+		return diags
+	}
 	model.ID = types.StringValue(grp.ID)
 	if grp.Name == "" {
 		model.Name = types.StringNull()
@@ -46,7 +57,12 @@ func assignDeviceGroupModel(ctx context.Context, model *DeviceGroupResourceModel
 	if grp.Criteria != nil {
 		criteria = *grp.Criteria
 	}
-	model.Criteria = flattenDeviceGroupCriteria(criteria, prevCriteria)
+	criteriaList, criteriaDiags := deviceGroupCriteriaListValue(ctx, flattenDeviceGroupCriteria(criteria, prevCriteria), prevCriteriaList)
+	diags.Append(criteriaDiags...)
+	if diags.HasError() {
+		return diags
+	}
+	model.Criteria = criteriaList
 
 	if strings.EqualFold(grp.GroupType, devicegroups.GroupTypeV1Static) {
 		if manageMembers {
