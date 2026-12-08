@@ -59,7 +59,11 @@ func patchPolicyNamespace(client *pro.Client) collision.Namespace {
 // another resource is unknown until that resource exists, so the check waits for the
 // apply-time plan.
 func (r *PatchPolicyResource) reportNameCollision(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if !r.collisions.Enabled() || r.proClient == nil || req.Plan.Raw.IsNull() {
+	if !r.collisions.Enabled() || r.proClient == nil {
+		return
+	}
+	selfID := r.collisions.NotePlan(ctx, req, resourceTypeName, path.Root("id"))
+	if req.Plan.Raw.IsNull() {
 		return
 	}
 
@@ -75,18 +79,16 @@ func (r *PatchPolicyResource) reportNameCollision(ctx context.Context, req resou
 	}
 
 	var priorKeys []string
-	var selfID string
 	if !req.State.Raw.IsNull() {
-		var stateTitleID, stateName, id types.String
+		var stateTitleID, stateName types.String
 		for _, a := range []struct {
 			name string
 			dst  *types.String
-		}{{"software_title_configuration_id", &stateTitleID}, {"name", &stateName}, {"id", &id}} {
+		}{{"software_title_configuration_id", &stateTitleID}, {"name", &stateName}} {
 			if diags := req.State.GetAttribute(ctx, path.Root(a.name), a.dst); diags.HasError() {
 				return
 			}
 		}
-		selfID = id.ValueString()
 		if !stateTitleID.IsNull() && !stateName.IsNull() {
 			priorKeys = []string{policyKey(stateTitleID.ValueString(), stateName.ValueString())}
 		}

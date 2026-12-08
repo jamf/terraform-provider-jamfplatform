@@ -73,7 +73,8 @@ func TestAccResource_ProMobileDeviceEnrollmentProfile_RenameIntoManagedNameOffer
 	one := "tf-acc-collide-managed-one-" + suffix
 	two := "tf-acc-collide-managed-two-" + suffix
 	pair := func(nameOne, nameTwo string) string {
-		return collisionResource("one", nameOne) + collisionResource("two", nameTwo)
+		return collisionResource("one", nameOne) + strings.Replace(collisionResource("two", nameTwo),
+			"\tname ", "\tdepends_on = [jamfplatform_pro_mobile_device_enrollment_profile.one]\n\tname ", 1)
 	}
 
 	resource.Test(t, resource.TestCase{

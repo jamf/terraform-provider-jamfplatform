@@ -53,7 +53,30 @@ that manages it, add a moved block instead.
 
 The `moved` hint covers a renamed resource block with no `moved` block. Terraform then plans to destroy the old address and create the new one, and the create collides with the object that is still managed under the old address.
 
-The provider recognises a managed object only after that resource's refresh has run. Terraform refreshes and plans resources independently, so one configuration can show either message on different runs. `terraform plan -refresh=false`, a targeted plan and applying a saved plan never refresh. The error then offers the import block even for an object you manage, so it asks you to check for an existing manager first.
+The provider recognises a managed object only after that resource's refresh has run. Terraform refreshes and plans resources independently, so one configuration can show either message, or the warning in the next section, on different runs. `terraform plan -refresh=false`, a targeted plan and applying a saved plan never refresh. The error then offers the import block even for an object you manage, so it asks you to check for an existing manager first.
+
+### When a resource is replaced
+
+A resource being replaced keeps its name. `terraform plan -replace` and a change that forces a replacement are recognised, and the check does not report the object being replaced.
+
+Terraform plans a tainted resource as a new object, so the check finds the object it replaces. The provider recognises that object from the refresh and reports a warning instead of an error, so `terraform apply` and `terraform destroy` still run:
+
+```
+Warning: Name already in use
+
+The category with the name "Apps" already exists in Jamf Pro (ID 12), and Jamf Pro
+does not allow two with the same name. Names are compared without regard to case,
+trailing spaces or accents.
+
+This configuration already manages the existing category. If this resource is
+replacing it, for example after terraform taint, no change is needed. Otherwise
+another resource in this configuration uses the same name. Choose a different
+name, or add a moved block if you renamed the resource that manages it.
+```
+
+The same warning can appear for a new resource that takes the name of a resource you already manage, when the check runs before Terraform has planned that resource. For object types that refuse a duplicate, the write then fails during apply.
+
+`terraform plan -refresh=false` and `terraform apply -refresh=false` skip the refresh, so a tainted resource fails the check there. Run `terraform untaint <address>` and plan with `-replace=<address>` instead, or plan without `-refresh=false`.
 
 The check runs again just before each resource is applied, so an object created in the web interface between plan and apply is still caught.
 
@@ -187,6 +210,5 @@ Where a collection is partly unknown, such as a set of domains, the known entrie
 - Each object type is listed once per plan and shared by every resource of that type. A tenant with thousands of objects of one type pays one paged read.
 - A listing that fails produces one warning and the plan continues. The check never fails a plan it could not evaluate.
 - Two new resources in one configuration with the same name are not caught at plan time, because neither exists yet and a resource cannot see another's plan. The service refuses the second write during apply, as it does today, and the provider now appends a note to that error saying a sibling resource probably declares the same value. The note is added to the object types the service refuses a duplicate for. The service's own duplicate check is not atomic, so two writes that run at the same time can both succeed and leave two objects of one name. Add a `depends_on` between the two resources to make the second write fail.
-- A new resource that takes the name of an existing object is not flagged when that object has changes pending in the same plan. Terraform plans a replacement with no prior state, so the provider cannot tell the two cases apart. The service refuses the write during apply, as it does today.
 - A `create_before_destroy` replacement that keeps the same name still fails at apply. The provider cannot see `lifecycle`.
 - A name reused straight after a delete can be flagged until the old object is gone. This applies to eBooks, where the delete completes in the background.

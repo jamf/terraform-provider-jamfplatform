@@ -77,7 +77,8 @@ func TestAccResource_ProVPPInvitation_RenameIntoManagedNameOffersNoImport(t *tes
 	one := "tf-acc-collide-managed-one-" + suffix
 	two := "tf-acc-collide-managed-two-" + suffix
 	pair := func(nameOne, nameTwo string) string {
-		return vppLocationFixture(locationID, suffix) + collisionInvitation("one", nameOne) + collisionInvitation("two", nameTwo)
+		return vppLocationFixture(locationID, suffix) + collisionInvitation("one", nameOne) +
+			strings.Replace(collisionInvitation("two", nameTwo), "  name ", "  depends_on = [jamfplatform_pro_vpp_invitation.one]\n  name ", 1)
 	}
 
 	resource.Test(t, resource.TestCase{
