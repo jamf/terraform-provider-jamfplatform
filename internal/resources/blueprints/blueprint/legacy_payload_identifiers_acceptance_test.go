@@ -336,15 +336,21 @@ func checkSettingsCarryNoServerOwnedKeys(addr, attribute string) resource.TestCh
 	})
 }
 
-// TestAccResource_Blueprint_LegacyPayloads_IdentifiersSurviveUnrelatedUpdate is the test the whole
-// read-merge-write exists for: an update aimed at the blueprint's metadata must leave every legacy
-// payload's identifier alone. Step 1 authors two payloads and no identifier, so a stored value is
-// necessarily one the service minted, and records them. Step 2 changes the description and nothing
-// else, and every identifier must come back byte-identical.
+// TestAccResource_Blueprint_LegacyPayloads_IdentifiersSurviveUnrelatedUpdate pins that an update
+// aimed at the blueprint's metadata leaves every legacy payload's identifier alone. Step 1 authors
+// two payloads and no identifier, so a stored value is necessarily one the service minted, and
+// records them. Step 2 changes the description and nothing else, and every identifier must come
+// back byte-identical.
 //
-// Without this test a regression to omitting the key, or to deriving an identifier provider-side,
-// is invisible: the apply succeeds, the plan stays empty, state is unchanged, and the only casualty
-// is a stored blueprint whose payload identities rotate under the operator on every edit.
+// Since issue #645 such an update sends no steps at all, so this test no longer exercises the
+// read-merge-write that preserves identifiers; it proves that the update leaves the stored payloads
+// alone. The read-merge-write is covered by the tests that edit a payload's settings, which do send
+// steps, such as TestAccResource_Blueprint_LegacyPayloads_IdentifiersSurviveSettingsEdit.
+//
+// Without this test a regression that sent steps for a metadata-only update, or derived an
+// identifier provider-side, is invisible: the apply succeeds, the plan stays empty, state is
+// unchanged, and the only casualty is a stored blueprint whose payload identities rotate under the
+// operator on every edit.
 func TestAccResource_Blueprint_LegacyPayloads_IdentifiersSurviveUnrelatedUpdate(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -935,8 +941,11 @@ func TestAccResource_Blueprint_LegacyPayloads_ServiceMintsOnCreate(t *testing.T)
 // apply. So the duplicate is planted out of band here, exactly as an admin or a raw_component author
 // could, and the update that follows must reissue rather than preserve.
 //
-// The step changes the description as well, because an identifier is masked from state: with the
-// configuration untouched the plan is empty, nothing is written, and the guard is never reached.
+// The step edits a payload's settings, because an identifier is masked from state: with the
+// configuration untouched the plan is empty, nothing is written, and the guard is never reached. A
+// description edit is not enough either, since an update that leaves component_blocks alone sends no
+// steps (issue #645); the final step pins exactly that, by planting the duplicate again and editing
+// only the description, which must leave it in place rather than repair it.
 func TestAccResource_Blueprint_LegacyPayloads_DuplicateIdentifierIsReissued(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -946,15 +955,14 @@ func TestAccResource_Blueprint_LegacyPayloads_DuplicateIdentifierIsReissued(t *t
 	var blueprintID string
 	const planted = "AAAA1111-2222-4333-8444-555566667777"
 
-	block := legacyPayloadBlock{
-		name: "Shared",
-		payloads: []legacyPayloadSpec{
-			{payloadType: accessibilityPayloadType, settings: accessibilitySettings},
-			{payloadType: domainsPayloadType, settings: domainsSettings},
-		},
-	}
-	config := func(description string) string {
-		return legacyIdentifierConfig("lpiddupident", "lpid_dupident", name, description, block)
+	config := func(description, accessibility string) string {
+		return legacyIdentifierConfig("lpiddupident", "lpid_dupident", name, description, legacyPayloadBlock{
+			name: "Shared",
+			payloads: []legacyPayloadSpec{
+				{payloadType: accessibilityPayloadType, settings: accessibility},
+				{payloadType: domainsPayloadType, settings: domainsSettings},
+			},
+		})
 	}
 
 	// plantDuplicateOutOfBand rewrites both payloads of the stored step to one identifier, the shape
@@ -1025,12 +1033,12 @@ func TestAccResource_Blueprint_LegacyPayloads_DuplicateIdentifierIsReissued(t *t
 		CheckDestroy:             testAccCheckBlueprintResourcesDestroy(t),
 		Steps: []resource.TestStep{
 			{
-				Config: config("Acceptance test — safe to delete"),
+				Config: config("Acceptance test — safe to delete", accessibilitySettings),
 				Check:  captureBlueprintID(addr, &blueprintID),
 			},
 			{
 				PreConfig: plantDuplicateOutOfBand,
-				Config:    config("Acceptance test — safe to delete, edited"),
+				Config:    config("Acceptance test — safe to delete, edited", accessibilitySettingsEdited),
 				Check: func(s *terraform.State) error {
 					current, err := readLegacyPayloadIdentifiers(t, blueprintID)
 					if err != nil {
@@ -1048,6 +1056,25 @@ func TestAccResource_Blueprint_LegacyPayloads_DuplicateIdentifierIsReissued(t *t
 							"both payloads were reissued %s, so the profile is still one a device refuses; the service must assign a distinct identifier per payload",
 							accessibility,
 						)
+					}
+					return nil
+				},
+			},
+			{
+				PreConfig: plantDuplicateOutOfBand,
+				Config:    config("Acceptance test — safe to delete, description only", accessibilitySettingsEdited),
+				Check: func(s *terraform.State) error {
+					current, err := readLegacyPayloadIdentifiers(t, blueprintID)
+					if err != nil {
+						return err
+					}
+					for _, payloadType := range []string{accessibilityPayloadType, domainsPayloadType} {
+						if got := current[payloadType]; !strings.EqualFold(got, planted) {
+							return fmt.Errorf(
+								"payload %s stores %s after a description-only update, want the planted %s untouched; the update sent steps although component_blocks did not change",
+								payloadType, got, planted,
+							)
+						}
 					}
 					return nil
 				},

@@ -468,9 +468,10 @@ func TestAccResource_Blueprint_LegacyPayloads_MCXDomainCountBoundariesApply(t *t
 // collapse a type-keyed provider produces. checkStoredIdentifiersAreDistinct counts the stored
 // payloads and rejects a shared value, so it fails on the collapse where the comparison cannot.
 //
-// Step 2 changes the description and nothing else: `payloadContent` is an array and a merge-patch
-// replaces an array wholesale, so a write that omits a stored identifier re-identifies every payload
-// in the blueprint. Step 3 edits one payload's forced value, which leaves its preference domain and
+// Step 2 changes the description and nothing else. Since issue #645 that update sends no steps, so
+// it proves the stored payloads are left alone; the read-merge-write is exercised by step 3, because
+// `payloadContent` is an array and a merge-patch replaces an array wholesale, so a write that omits a
+// stored identifier re-identifies every payload in the blueprint. Step 3 edits one payload's forced value, which leaves its preference domain and
 // therefore its identity alone — so both identifiers must still come back byte-identical, and the
 // edit must be shown to have landed, since a provider that silently dropped it would pass an
 // identifier assertion by changing nothing at all.
@@ -680,7 +681,7 @@ func TestAccResource_Blueprint_LegacyPayloads_MCXRenamedDomainMintsWhileSiblingH
 // type and a custom settings payload on its type plus a bracketed domain, and a payload type never
 // contains " (", so a composite key cannot collide with a bare one — but that is an argument, and
 // this is the only place it is measured. Four payloads, four distinct identifiers, all four
-// surviving an edit aimed at the blueprint's description.
+// surviving an edit aimed at the blueprint's description, which sends no steps since issue #645.
 //
 // The counted assertion matters as much as the comparison. Four authored payloads collapsing to
 // three stored identities is the failure a per-type keying produces, and it is invisible to a
@@ -749,8 +750,10 @@ func TestAccResource_Blueprint_LegacyPayloads_MCXAlongsideTypedPayloads(t *testi
 //
 // Two things the step depends on. The plant is verified before the apply, because the service
 // refusing to store the duplicate would leave this test proving nothing. And the configuration
-// changes its description, because both identifiers are masked from state: leave the configuration
-// untouched and the plan is empty, nothing is written, and the guard is never reached.
+// changes a payload's settings, because both identifiers are masked from state: leave the
+// configuration untouched and the plan is empty, nothing is written, and the guard is never reached.
+// A description edit is not enough either, since an update that leaves component_blocks alone sends
+// no steps (issue #645).
 func TestAccResource_Blueprint_LegacyPayloads_MCXSharedIdentifierIsReissued(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -760,11 +763,11 @@ func TestAccResource_Blueprint_LegacyPayloads_MCXSharedIdentifierIsReissued(t *t
 	var blueprintID string
 	const planted = "BBBB1111-2222-4333-8444-555566667777"
 
-	config := func(description string) string {
+	config := func(description string, firstValue int) string {
 		return legacyIdentifierConfig("mcxshared", "mcx_shared", name, description, legacyPayloadBlock{
 			name: "Custom Settings",
 			payloads: []legacyPayloadSpec{
-				mcxBlockPayload(1, firstPreferenceDomain),
+				mcxBlockPayload(firstValue, firstPreferenceDomain),
 				mcxBlockPayload(2, secondPreferenceDomain),
 			},
 		})
@@ -839,7 +842,7 @@ func TestAccResource_Blueprint_LegacyPayloads_MCXSharedIdentifierIsReissued(t *t
 		CheckDestroy:             testAccCheckBlueprintResourcesDestroy(t),
 		Steps: []resource.TestStep{
 			{
-				Config: config("Acceptance test — safe to delete"),
+				Config: config("Acceptance test — safe to delete", 1),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					checkStoredIdentifiersAreDistinct(t, addr, 2),
 					captureBlueprintID(addr, &blueprintID),
@@ -847,7 +850,7 @@ func TestAccResource_Blueprint_LegacyPayloads_MCXSharedIdentifierIsReissued(t *t
 			},
 			{
 				PreConfig: plantSharedIdentifierOutOfBand,
-				Config:    config("Acceptance test — safe to delete, description edited"),
+				Config:    config("Acceptance test — safe to delete, settings edited", 3),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					checkStoredIdentifiersAreDistinct(t, addr, 2),
 					func(s *terraform.State) error {

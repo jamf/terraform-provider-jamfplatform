@@ -12,6 +12,8 @@ import (
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
@@ -540,4 +542,24 @@ func (r *BlueprintResource) readStoredLegacyPayloadIdentifiers(ctx context.Conte
 	}
 
 	return stored, diags
+}
+
+// componentBlocksChanged reports whether the planned component_blocks differs from state, which is
+// whether an update has to write steps (issue #645). Anything that cannot be read, or holds a value
+// unknown at plan time, counts as changed, so the answer errs towards the write the resource made
+// before the comparison existed. Two values that differ only in formatting also count as changed,
+// which costs one redundant write and nothing else.
+func componentBlocksChanged(ctx context.Context, plan tfsdk.Plan, state tfsdk.State) bool {
+	var planned, stored types.List
+	blocksPath := path.Root("component_blocks")
+	if d := plan.GetAttribute(ctx, blocksPath, &planned); d.HasError() {
+		return true
+	}
+	if d := state.GetAttribute(ctx, blocksPath, &stored); d.HasError() {
+		return true
+	}
+	if planned.IsUnknown() || stored.IsUnknown() {
+		return true
+	}
+	return !planned.Equal(stored)
 }
