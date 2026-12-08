@@ -88,7 +88,6 @@ resource "jamfplatform_pro_policy" "options" {
   }
 
   packages = {
-    distribution_point = "Cloud Distribution Point"
     packages = [
       { id = "100", action = "Install" },
     ]

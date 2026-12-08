@@ -19,7 +19,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -28,6 +27,8 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -58,8 +59,9 @@ const (
 	defaultUpdateTimeout = 60 * time.Second
 
 	// defaultConnectionTimeout is the Jamf Pro UI default for the SMTP
-	// connection timeout (seconds). A static default keeps the value known at
-	// plan time so Create sends a concrete value.
+	// connection timeout (seconds). planmodifiers.CreateOnlyDefaultInt64 plans
+	// it for an omitted value on create and when connection_settings is new, so
+	// those writes send a concrete value; an existing block keeps its stored one.
 	defaultConnectionTimeout int64 = 30
 )
 
@@ -165,10 +167,12 @@ func (r *SmtpServerResource) Schema(ctx context.Context, req resource.SchemaRequ
 						},
 					},
 					"connection_timeout": schema.Int64Attribute{
-						MarkdownDescription: "**\"Connection timeout\"** in the Jamf Pro admin UI. Seconds to wait before a connection attempt fails. Defaults to `30`.",
+						MarkdownDescription: "**\"Connection timeout\"** in the Jamf Pro admin UI. Seconds to wait before a connection attempt fails. Omit to leave the current value untouched, except that `30` is set when this block is added or the settings are adopted without an import.",
 						Optional:            true,
 						Computed:            true,
-						Default:             int64default.StaticInt64(defaultConnectionTimeout),
+						PlanModifiers: []planmodifier.Int64{
+							planmodifiers.CreateOnlyDefaultInt64(defaultConnectionTimeout),
+						},
 						Validators: []validator.Int64{
 							int64validator.AtLeast(1),
 						},
@@ -258,6 +262,7 @@ func (r *SmtpServerResource) Schema(ctx context.Context, req resource.SchemaRequ
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // writeOnlySecret returns the standard Optional + Sensitive + WriteOnly secret
@@ -295,18 +300,28 @@ func woVersion(secretName string) schema.Int64Attribute {
 // server address fails the plan instead of the apply. It reads the plan rather than the configuration because
 // `enabled` is Optional+Computed: the value UseStateForUnknown carries forward is
 // the one the write will send. No-op on destroy.
+//
+// It reads `enabled` and the two blocks it checks, never the whole plan, whose
+// model holds every settings block as a struct pointer: a wholly unknown block
+// failed that decode, and with it the plan. A block that is unknown is passed
+// on as absent, so its fields are checked during apply, once they are known
+// (helpers.KnownObjectAt).
 func (r *SmtpServerResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() {
 		return
 	}
 
-	var plan SmtpServerResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	var enabled types.Bool
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("enabled"), &enabled)...)
+	sender, diags := helpers.KnownObjectAt[smtpSenderSettingsModel](ctx, req.Plan, path.Root("sender_settings"))
+	resp.Diagnostics.Append(diags...)
+	connection, diags := helpers.KnownObjectAt[smtpConnectionSettingsModel](ctx, req.Plan, path.Root("connection_settings"))
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	resp.Diagnostics.Append(validateSenderSettingsWhenEnabled(plan.Enabled, plan.SenderSettings, plan.ConnectionSettings)...)
+	resp.Diagnostics.Append(validateSenderSettingsWhenEnabled(enabled, sender, connection)...)
 }
 
 // ConfigValidators returns the cross-field validators evaluated at plan time.

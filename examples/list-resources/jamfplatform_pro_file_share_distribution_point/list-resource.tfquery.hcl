@@ -8,9 +8,11 @@ list "jamfplatform_pro_file_share_distribution_point" "by_name" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "name"
-      argument = "Main*"
-    }
+    filter = [
+      {
+        selector = "name"
+        argument = "Main*"
+      }
+    ]
   }
 }

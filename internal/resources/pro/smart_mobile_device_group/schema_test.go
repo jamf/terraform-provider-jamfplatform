@@ -13,9 +13,10 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/list"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 // resourceSchema builds the resource schema once for the assertions below.
@@ -79,7 +80,7 @@ func TestResource_Schema_NameIsRequired(t *testing.T) {
 	}
 }
 
-func TestResource_Schema_OptionalComputedWithSiteDefault(t *testing.T) {
+func TestResource_Schema_OptionalComputed(t *testing.T) {
 	s := resourceSchema(t)
 	for _, name := range []string{"description", "site_id"} {
 		a := s.Attributes[name]
@@ -87,31 +88,29 @@ func TestResource_Schema_OptionalComputedWithSiteDefault(t *testing.T) {
 			t.Errorf("%q must be optional+computed", name)
 		}
 	}
-	site, ok := s.Attributes["site_id"].(resourceschema.StringAttribute)
-	if !ok {
-		t.Fatalf("site_id should be a StringAttribute, got %T", s.Attributes["site_id"])
-	}
-	if site.Default == nil {
-		t.Fatal("site_id must carry a default")
-	}
-	var defaultResp defaults.StringResponse
-	site.Default.DefaultString(context.Background(), defaults.StringRequest{}, &defaultResp)
-	if defaultResp.PlanValue.ValueString() != progroups.NoSiteID {
-		t.Errorf("site_id default must be the no-site sentinel %q, got %q", progroups.NoSiteID, defaultResp.PlanValue.ValueString())
-	}
 }
 
-func TestResource_Schema_CriteriaIsAnOptionalList(t *testing.T) {
+// TestResource_Schema_CriteriaOmittedRetains pins the contract of issue #602:
+// omitting criteria keeps what Jamf Pro holds and `criteria = []` clears them.
+// That needs Optional+Computed with a modifier that carries the stored list
+// into the plan, null included, and no minimum size, since `[]` is the clear.
+func TestResource_Schema_CriteriaOmittedRetains(t *testing.T) {
 	s := resourceSchema(t)
 	criteriaAttr, ok := s.Attributes["criteria"].(resourceschema.ListNestedAttribute)
 	if !ok {
 		t.Fatalf("criteria should be a ListNestedAttribute, got %T", s.Attributes["criteria"])
 	}
-	if !criteriaAttr.IsOptional() {
-		t.Error("criteria must be optional")
+	if !criteriaAttr.IsOptional() || !criteriaAttr.IsComputed() {
+		t.Errorf("criteria must be optional and computed, got optional=%v computed=%v", criteriaAttr.IsOptional(), criteriaAttr.IsComputed())
 	}
-	if criteriaAttr.IsComputed() {
-		t.Error("criteria must not be computed: an omitted list is an empty criteria set, not a server-filled one")
+	if len(criteriaAttr.Validators) != 0 {
+		t.Errorf("criteria must accept an empty list, got %d validators", len(criteriaAttr.Validators))
+	}
+	if len(criteriaAttr.PlanModifiers) != 1 {
+		t.Fatalf("criteria must carry exactly one plan modifier, got %d", len(criteriaAttr.PlanModifiers))
+	}
+	if got, want := criteriaAttr.PlanModifiers[0].Description(t.Context()), listplanmodifier.UseStateForUnknown().Description(t.Context()); got != want {
+		t.Errorf("criteria must carry UseStateForUnknown, got %q", got)
 	}
 	for _, name := range []string{"priority", "name", "search_type", "value", "and_or", "has_opening_parenthesis", "has_closing_parenthesis"} {
 		if _, ok := criteriaAttr.NestedObject.Attributes[name]; !ok {
@@ -259,4 +258,14 @@ func TestListResource_Schema(t *testing.T) {
 	if _, ok := resp.Schema.Attributes["filter"]; !ok {
 		t.Error("list schema missing filter attribute")
 	}
+}
+
+// TestSiteIDOmittedKeepsStoredValue pins the omit-keeps contract on site_id
+// (the issue #610 class): importing an object that belongs to a site, with a
+// configuration that leaves site_id out, must not plan a move to no site, and
+// a create that leaves it out still lands in no site.
+func TestSiteIDOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewSmartMobileDeviceGroupResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.String(t, resp.Schema, "site_id", "7")
 }

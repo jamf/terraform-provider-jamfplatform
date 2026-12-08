@@ -23,6 +23,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -203,6 +204,7 @@ func (r *LdapServerResource) Schema(ctx context.Context, req resource.SchemaRequ
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated at plan time.

@@ -123,7 +123,7 @@ output "smart_computer_group_jamf_pro_id" {
 
 ### Optional
 
-- `criteria` (Attributes List) Smart-group criteria evaluated by the Jamf inventory service. Ordered: criteria are evaluated and rendered in the order listed. (see [below for nested schema](#nestedatt--criteria))
+- `criteria` (Attributes List) Smart-group criteria evaluated by the Jamf inventory service. Ordered: criteria are evaluated and rendered in the order listed. Omitting the attribute leaves any existing criteria untouched; they are not cleared on an unrelated update. Set it to `[]` to remove all criteria, which makes a smart group match every device. (see [below for nested schema](#nestedatt--criteria))
 - `description` (String) Free-text description for the device group. Omit to leave any existing value untouched (it is not cleared on update); set to `""` to clear it.
 - `members` (Set of String) Device IDs making up a static group's membership. Not accepted on a smart group, whose membership the Jamf inventory service works out from `criteria`. Omit to leave any existing entries untouched (they are not cleared on update); set to `[]` to clear them.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))

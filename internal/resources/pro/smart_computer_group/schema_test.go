@@ -11,10 +11,18 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	datasourceschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/list"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resourceschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/progroups"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 func resourceSchema(t *testing.T) resourceschema.Schema {
@@ -74,8 +82,93 @@ func TestSmartComputerGroupResource_SchemaAttributes(t *testing.T) {
 			t.Errorf("%s must be optional and computed, got optional=%v computed=%v", attrName, attr.IsOptional(), attr.IsComputed())
 		}
 	}
-	if c := s.Attributes["criteria"]; !c.IsOptional() || c.IsComputed() {
-		t.Errorf("criteria must be optional-only, got optional=%v computed=%v", c.IsOptional(), c.IsComputed())
+}
+
+// TestSmartComputerGroupResource_CriteriaOmittedRetains pins the contract of
+// issues #602 and #606: omitting criteria keeps what Jamf Pro holds and
+// `criteria = []` clears them. That needs Optional+Computed with a modifier that
+// carries the stored list into the plan, null included, and no minimum size,
+// since `[]` is how every criterion is removed.
+func TestSmartComputerGroupResource_CriteriaOmittedRetains(t *testing.T) {
+	c, ok := resourceSchema(t).Attributes["criteria"].(resourceschema.ListNestedAttribute)
+	if !ok {
+		t.Fatal("criteria must be a ListNestedAttribute")
+	}
+	if !c.IsOptional() || !c.IsComputed() {
+		t.Errorf("criteria must be optional and computed, got optional=%v computed=%v", c.IsOptional(), c.IsComputed())
+	}
+	if len(c.Validators) != 0 {
+		t.Errorf("criteria must accept an empty list, got %d validators", len(c.Validators))
+	}
+	if len(c.PlanModifiers) != 1 {
+		t.Fatalf("criteria must carry exactly one plan modifier, got %d", len(c.PlanModifiers))
+	}
+	if got, want := c.PlanModifiers[0].Description(t.Context()), listplanmodifier.UseStateForUnknown().Description(t.Context()); got != want {
+		t.Errorf("criteria must carry UseStateForUnknown, got %q", got)
+	}
+}
+
+// TestSmartComputerGroupResource_CriteriaPlanCarriesTheStoredList drives the
+// criteria modifier chain through the three plans that matter. An omitted
+// attribute plans unknown on any update, which is what
+// fwserver.MarkComputedNilsAsUnknown does to a Computed attribute with no
+// configuration, and the chain must turn that into the stored list, null
+// included, so the write sends it back. A create has nothing stored and stays
+// unknown, and a configured list, `[]` included, is left exactly as written.
+func TestSmartComputerGroupResource_CriteriaPlanCarriesTheStoredList(t *testing.T) {
+	s := resourceSchema(t)
+	c, ok := s.Attributes["criteria"].(resourceschema.ListNestedAttribute)
+	if !ok {
+		t.Fatal("criteria must be a ListNestedAttribute")
+	}
+	stored, diags := criteria.CriteriaListValue(t.Context(), []criteria.CriterionModel{criterion("Model", "like", "MacBook")})
+	if diags.HasError() {
+		t.Fatalf("building the stored list: %v", diags)
+	}
+	empty, diags := criteria.CriteriaListValue(t.Context(), nil)
+	if diags.HasError() {
+		t.Fatalf("building the empty list: %v", diags)
+	}
+	null := types.ListNull(criteria.CriterionObjectType())
+	unknown := types.ListUnknown(criteria.CriterionObjectType())
+	existing := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, map[string]tftypes.Value{})
+	creating := tftypes.NewValue(tftypes.Object{AttributeTypes: map[string]tftypes.Type{}}, nil)
+
+	cases := map[string]struct {
+		stateRaw            tftypes.Value
+		config, state, want types.List
+	}{
+		"omitted, criteria stored":  {existing, null, stored, stored},
+		"omitted, none stored":      {existing, null, null, null},
+		"omitted on a create":       {creating, null, null, unknown},
+		"criteria = [] on a group":  {existing, empty, stored, empty},
+		"a configured replacement":  {existing, stored, empty, stored},
+		"criteria = [] on a create": {creating, empty, null, empty},
+	}
+	for label, tc := range cases {
+		t.Run(label, func(t *testing.T) {
+			plan := tc.config
+			if tc.config.IsNull() {
+				plan = unknown
+			}
+			req := planmodifier.ListRequest{
+				Path:        path.Root("criteria"),
+				Config:      tfsdk.Config{Schema: s, Raw: existing},
+				State:       tfsdk.State{Schema: s, Raw: tc.stateRaw},
+				Plan:        tfsdk.Plan{Schema: s, Raw: existing},
+				ConfigValue: tc.config,
+				StateValue:  tc.state,
+				PlanValue:   plan,
+			}
+			resp := &planmodifier.ListResponse{PlanValue: plan}
+			for _, m := range c.PlanModifiers {
+				m.PlanModifyList(t.Context(), req, resp)
+				req.PlanValue = resp.PlanValue
+			}
+			if !resp.PlanValue.Equal(tc.want) {
+				t.Errorf("planned %v, want %v", resp.PlanValue, tc.want)
+			}
+		})
 	}
 }
 
@@ -302,4 +395,14 @@ func assertNoWireVocabulary(t *testing.T, label, description string) {
 			t.Errorf("%s description contains wire vocabulary %q:\n%s", label, banned, prose)
 		}
 	}
+}
+
+// TestSiteIDOmittedKeepsStoredValue pins the omit-keeps contract on site_id
+// (the issue #610 class): importing an object that belongs to a site, with a
+// configuration that leaves site_id out, must not plan a move to no site, and
+// a create that leaves it out still lands in no site.
+func TestSiteIDOmittedKeepsStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewSmartComputerGroupResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.String(t, resp.Schema, "site_id", "7")
 }

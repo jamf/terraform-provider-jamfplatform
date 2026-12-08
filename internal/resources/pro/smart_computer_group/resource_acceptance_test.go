@@ -135,24 +135,60 @@ func configOneCriterion(name string) string {
 	`, name)
 }
 
-// configNoCriteria drops the attribute entirely, which is how the resource
-// expresses a group with no criteria. An empty list is refused at plan, because
-// Jamf Pro reports such a group with no criteria at all and a configuration
-// asking for an empty one would never settle.
+// configNoCriteria clears the list with `criteria = []`, which is how the
+// resource removes every criterion. Omitting the attribute keeps whatever Jamf
+// Pro holds (issue #602), so it cannot express the clear.
 func configNoCriteria(name string) string {
 	return fmt.Sprintf(`
 		resource "jamfplatform_pro_smart_computer_group" "test" {
 			name        = %q
 			description = "tf-acc placeholder note, edited"
+			criteria    = []
 		}
 	`, name)
 }
 
+// configCriteriaOmitted is configTwoCriteria with the criteria left out and the
+// note changed, so the apply is an update that says nothing about criteria.
+func configCriteriaOmitted(name string) string {
+	return fmt.Sprintf(`
+		resource "jamfplatform_pro_smart_computer_group" "test" {
+			name        = %q
+			description = "tf-acc placeholder note, criteria left to Jamf Pro"
+		}
+	`, name)
+}
+
+// configNameOnly is the minimal configuration an operator writes to import a
+// group: the name and nothing else.
+func configNameOnly(name string) string {
+	return fmt.Sprintf(`
+		resource "jamfplatform_pro_smart_computer_group" "test" {
+			name = %q
+		}
+	`, name)
+}
+
+// checkLiveCriteriaCount asserts how many criteria Jamf Pro holds for the
+// group, which state cannot show on its own: a retained list and a list the
+// write sent back look the same there.
+func checkLiveCriteriaCount(t *testing.T, want int) resource.TestCheckFunc {
+	client := pro.New(testhelpers.NewAcceptanceClient(t))
+	return testhelpers.CheckLiveObject(resourceAddress,
+		func(ctx context.Context, id string) (*pro.SmartComputerGroupV3, error) {
+			return client.GetSmartComputerGroupV3(ctx, id)
+		},
+		func(got *pro.SmartComputerGroupV3) error {
+			return testhelpers.RequireEqual("criteria count", want, len(testhelpers.Deref(got.Criteria)))
+		})
+}
+
 // TestAccResource_ProSmartComputerGroup_Lifecycle walks the full round trip:
 // create with two criteria, grow to three while renaming, editing the note and
-// adding the parenthesis flags, shrink back to one, then drop the criteria
-// altogether. Every step re-reads the group, so the whole sequence exercises the
-// read-after-write path the lossy update response makes necessary.
+// adding the parenthesis flags, shrink back to one, then clear the criteria
+// with `criteria = []`. Every step re-reads the group, so the whole sequence
+// exercises the read-after-write path the lossy update response makes
+// necessary.
 func TestAccResource_ProSmartComputerGroup_Lifecycle(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -204,6 +240,7 @@ func TestAccResource_ProSmartComputerGroup_Lifecycle(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "0"),
 					resource.TestCheckResourceAttr(resourceAddress, "name", renamed),
+					checkLiveCriteriaCount(t, 0),
 				),
 			},
 			{
@@ -252,7 +289,8 @@ func TestAccResource_ProSmartComputerGroup_ImportWithCriteria(t *testing.T) {
 // TestAccResource_ProSmartComputerGroup_Site covers the one thing this resource
 // adds over jamfplatform_device_group. The site is stood up as an in-config
 // fixture so the apply orders it first, and the group is then moved off the site
-// to prove the write survives both directions.
+// with an explicit "-1" to prove the write survives both directions. Omitting
+// site_id keeps the stored site (#610), so it cannot be what moves the group.
 func TestAccResource_ProSmartComputerGroup_Site(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -284,7 +322,8 @@ func TestAccResource_ProSmartComputerGroup_Site(t *testing.T) {
 		}
 
 		resource "jamfplatform_pro_smart_computer_group" "test" {
-			name = %q
+			name    = %q
+			site_id = "-1"
 
 			criteria = [
 				{
@@ -359,17 +398,47 @@ func TestAccResource_ProSmartComputerGroup_PriorityMismatchRejected(t *testing.T
 	})
 }
 
-// TestAccResource_ProSmartComputerGroup_EmptyCriteriaRejected pins the size
-// validator. An empty list can never settle, because Jamf Pro reports a group
-// with no criteria as having none at all rather than as having an empty set.
-func TestAccResource_ProSmartComputerGroup_EmptyCriteriaRejected(t *testing.T) {
+// TestAccResource_ProSmartComputerGroup_CriteriaSplitOwnership is the
+// acceptance half of issue #602. Omitting criteria must keep what Jamf Pro
+// holds, through an update the write full-replaces, and through an import with
+// a configuration naming the group alone, which must plan no change.
+// `criteria = []` is then the only way to clear them. The live checks matter
+// because state looks the same whether the write sent the stored criteria back
+// or cleared them and a refresh read nothing.
+func TestAccResource_ProSmartComputerGroup_CriteriaSplitOwnership(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
-	name := "tf-acc-pro-scg-empty-" + suffix
+	name := "tf-acc-pro-scg-retain-" + suffix
 
 	resource.Test(t, resource.TestCase{
+		TerraformVersionChecks: []tfversion.TerraformVersionCheck{
+			tfversion.SkipBelow(tfversion.Version1_5_0),
+		},
 		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSmartComputerGroupDestroy(t),
 		Steps: []resource.TestStep{
+			{
+				Config: configTwoCriteria(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "2"),
+					checkLiveCriteriaCount(t, 2),
+				),
+			},
+			{
+				Config: configCriteriaOmitted(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceAddress, "description", "tf-acc placeholder note, criteria left to Jamf Pro"),
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "2"),
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.1.and_or", "or"),
+					checkLiveCriteriaCount(t, 2),
+				),
+			},
+			{
+				Config:          configNameOnly(name),
+				ResourceName:    resourceAddress,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+			},
 			{
 				Config: fmt.Sprintf(`
 					resource "jamfplatform_pro_smart_computer_group" "test" {
@@ -377,7 +446,78 @@ func TestAccResource_ProSmartComputerGroup_EmptyCriteriaRejected(t *testing.T) {
 						criteria = []
 					}
 				`, name),
-				ExpectError: regexp.MustCompile(`at\s+least\s+1`),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceAddress, "criteria.#", "0"),
+					checkLiveCriteriaCount(t, 0),
+				),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProSmartComputerGroup_CreateWithoutCriteria creates a group
+// whose configuration never mentions criteria. The attribute is
+// Optional+Computed, so it plans unknown on this create, and nothing short of a
+// real apply proves the resource decodes that and settles it to null.
+func TestAccResource_ProSmartComputerGroup_CreateWithoutCriteria(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-pro-scg-nocriteria-" + suffix
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckSmartComputerGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: configNameOnly(name),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckNoResourceAttr(resourceAddress, "criteria.#"),
+					checkLiveCriteriaCount(t, 0),
+				),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProSmartComputerGroup_MissingPatchTitleIsRemoved is the
+// acceptance half of issue #606. A patch reporting criterion naming a title the
+// tenant has no patch software title for is stored with no criteria at all,
+// and a group like that holds every computer, so the create must fail with the
+// criterion named and leave no group behind.
+func TestAccResource_ProSmartComputerGroup_MissingPatchTitleIsRemoved(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-pro-scg-patch-missing-" + suffix
+	client := pro.New(testhelpers.NewAcceptanceClient(t))
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			id, err := client.ResolveSmartComputerGroupV3IDByName(context.Background(), name)
+			if helpers.IsNotFoundError(err) {
+				return nil
+			}
+			if err != nil {
+				return fmt.Errorf("looking up %q: %w", name, err)
+			}
+			return fmt.Errorf("smart computer group %q (id %s) was left behind", name, id)
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+					resource "jamfplatform_pro_smart_computer_group" "test" {
+						name = %[1]q
+
+						criteria = [
+							{
+								name        = "%[2]stf-acc-no-such-title-%[3]s"
+								search_type = "is"
+								value       = "Latest Version"
+							},
+						]
+					}
+				`, name, progroups.PatchReportingCriterionPrefix, suffix),
+				ExpectError: regexp.MustCompile(`did\s+not\s+save\s+every\s+criterion`),
 			},
 		},
 	})

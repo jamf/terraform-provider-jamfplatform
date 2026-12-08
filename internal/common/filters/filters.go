@@ -17,7 +17,7 @@ import (
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
 
-const filterBlockDescription = "Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause."
+const filterBlockDescription = "Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause."
 
 // FilterModel represents a single declarative filter clause provided by a data source.
 type FilterModel struct {

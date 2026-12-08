@@ -18,6 +18,7 @@ package advanced_mobile_device_search
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
@@ -37,6 +38,11 @@ const dsGroupObjectType = criteria.ObjectTypeMobile
 // resets such a criterion's planned value to the prior state value so
 // `terraform plan` shows nothing to change. Skips create (no prior state) and
 // destroy (no plan); soft — any resolve failure leaves the diff intact.
+//
+// A criteria list that is not settled yet, such as one holding a criterion taken
+// from a value known only at apply, has nothing to suppress, so it returns
+// before converting the elements into criterion models, which cannot hold an
+// unknown element (criteria.CriteriaSettledAtPlanTime).
 func (r *AdvancedMobileDeviceSearchResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.reportNameCollision(ctx, req, resp)
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || r.client == nil {
@@ -46,6 +52,12 @@ func (r *AdvancedMobileDeviceSearchResource) ModifyPlan(ctx context.Context, req
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	settled, settledDiags := criteria.CriteriaSettledAtPlanTime(ctx, req.Plan, path.Root("criteria"))
+	resp.Diagnostics.Append(settledDiags...)
+	if !settled || resp.Diagnostics.HasError() {
 		return
 	}
 

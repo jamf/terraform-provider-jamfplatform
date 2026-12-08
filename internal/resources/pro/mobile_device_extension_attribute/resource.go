@@ -16,7 +16,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
@@ -25,6 +24,8 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -141,11 +142,12 @@ func (r *MobileDeviceExtensionAttributeResource) Schema(ctx context.Context, req
 				Optional:            true,
 			},
 			"allow_multiple_values": schema.BoolAttribute{
-				MarkdownDescription: "**\"Allow Multiple Values\"** in the Jamf Pro admin UI. Collect multiple values for a directory-service-mapped attribute (results in a limited choice of operators when used in smart-group / advanced-search criteria). Meaningful only when `input_type = DIRECTORY_SERVICE_ATTRIBUTE_MAPPING`. Defaults to `false`. Jamf Pro does not allow this flag to change after creation, so changing it forces the extension attribute to be replaced.",
+				MarkdownDescription: "**\"Allow Multiple Values\"** in the Jamf Pro admin UI. Collect multiple values for a directory-service-mapped attribute (results in a limited choice of operators when used in smart-group / advanced-search criteria). Meaningful only when `input_type = DIRECTORY_SERVICE_ATTRIBUTE_MAPPING`. A new extension attribute gets `false` when this is omitted. Omit to leave the current value untouched. Jamf Pro does not allow this flag to change after creation, so changing it forces the extension attribute to be replaced.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
 				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(false),
+					planmodifiers.BoolWhenSiblingLeaves(path.Root("input_type"), inputTypeLDAP, false),
 					boolplanmodifier.RequiresReplace(),
 				},
 			},
@@ -157,6 +159,7 @@ func (r *MobileDeviceExtensionAttributeResource) Schema(ctx context.Context, req
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource.

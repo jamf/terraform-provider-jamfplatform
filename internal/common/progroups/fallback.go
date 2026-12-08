@@ -155,10 +155,11 @@ func BothRefusedDiagnostics(label string, modernErr, classicErr error) diag.Diag
 //
 // It is a literal because there is nothing to take it from — the criterion
 // vocabulary is data Jamf Pro derives from a tenant's own patch titles, so no
-// specification enumerates it and the SDK generates no constant. Only the
-// acceptance canary uses it, to build the criterion it expects to be refused;
-// the fallback itself triggers on the refusal rather than on the name, so no
-// write path depends on this spelling.
+// specification enumerates it and the SDK generates no constant. The acceptance
+// canary uses it to build the criterion it expects to be refused, and the smart
+// computer group uses it to explain a criterion Jamf Pro left out of a saved
+// group (issue #606). The fallback itself triggers on the refusal rather than on
+// the name, so no write path depends on this spelling.
 const PatchReportingCriterionPrefix = "Patch Reporting: "
 
 // classicCriteriaRefusalPhrase is how Jamf Pro's older group interface says it

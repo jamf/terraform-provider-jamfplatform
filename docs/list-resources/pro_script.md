@@ -3,7 +3,7 @@
 page_title: "jamfplatform_pro_script List Resource - terraform-provider-jamfplatform"
 subcategory: ""
 description: |-
-  Lists Jamf Pro scripts. Supply an optional filter block to narrow results. The supported selectors match the scripts data source.
+  Lists Jamf Pro scripts. Supply an optional filter to narrow results. The supported selectors match the scripts data source.
   Required Jamf permissions
   Jamf lists this under Platform environment scope (preferred for new integrations) or Tenant scope. You choose an integration's scope when you create it in Jamf Account, and cannot change it afterwards. The provider names the scopes it accepts when you configure it, and for a few families that is wider than Jamf lists here. Grant the API integration the following permissions in Jamf Account — see Getting started with the Platform API https://developer.jamf.com/platform-api/reference/getting-started-with-platform-api. Category and Permission name the section and row of the permission picker; Actions are the boxes to tick within that row.
   | Category | Permission | Actions | API capability |
@@ -13,7 +13,7 @@ description: |-
 
 # jamfplatform_pro_script (List Resource)
 
-Lists Jamf Pro scripts. Supply an optional `filter` block to narrow results. The supported selectors match the scripts data source.
+Lists Jamf Pro scripts. Supply an optional `filter` to narrow results. The supported selectors match the scripts data source.
 
 **Required Jamf permissions**
 
@@ -31,10 +31,12 @@ list "jamfplatform_pro_script" "before_run_scripts" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "priority"
-      argument = "BEFORE"
-    }
+    filter = [
+      {
+        selector = "priority"
+        argument = "BEFORE"
+      }
+    ]
   }
 }
 
@@ -43,10 +45,12 @@ list "jamfplatform_pro_script" "scripts_by_name_prefix" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "name"
-      argument = "Cleanup*"
-    }
+    filter = [
+      {
+        selector = "name"
+        argument = "Cleanup*"
+      }
+    ]
   }
 }
 ```
@@ -56,7 +60,7 @@ list "jamfplatform_pro_script" "scripts_by_name_prefix" {
 
 ### Optional
 
-- `filter` (Attributes List) Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
+- `filter` (Attributes List) Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 <a id="nestedatt--filter"></a>

@@ -274,7 +274,7 @@ func TestAssignResourceModel_NilNestedResponses(t *testing.T) {
 // TestAssignResourceModel_NilSyncConfig pins that an absent syncConfig is reported
 // rather than absorbed.
 //
-// Both attributes it carries are Optional+Computed with a schema default, so the
+// Both attributes it carries are Optional+Computed and always planned, so the
 // plan always holds a known value for them. Returning null would trip the
 // framework's consistency check with a message naming no cause; the diagnostic names
 // one.

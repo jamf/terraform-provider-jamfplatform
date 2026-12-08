@@ -21,8 +21,11 @@ import (
 // for Create and Update. The discriminator is the model's GroupType ("smart"
 // vs "static"); the SDK wire field is the IsSmart bool. Criteria are sent
 // only for smart groups; Users (member IDs) are sent only for static groups.
-// site_id is always serialised — server emits id="-1" / name="NONE" when
-// omitted and we surface that sentinel so reads stay stable.
+// site_id is sent whenever the plan holds it, which on update is always:
+// UseStateForUnknown carries the stored site into a plan that omits it. A
+// create that omits site_id sends no <site>, and Jamf Pro stores no site,
+// reading back id -1 / NONE (probed 2026-11-30, as on class and both
+// advanced searches).
 func buildUserGroupInput(ctx context.Context, plan UserGroupResourceModel) (*proclassic.UserGroup, diag.Diagnostics) {
 	var diags diag.Diagnostics
 

@@ -74,10 +74,16 @@ func TestExpandDeviceGroupCriteria(t *testing.T) {
 	}
 }
 
+// TestExpandDeviceGroupCriteria_Empty pins that no criteria build an empty
+// array rather than nil. The array is sent only for a known list, and an empty
+// one is how `criteria = []` clears them; a nil slice would marshal as JSON
+// null, which leaves them alone (issue #603).
 func TestExpandDeviceGroupCriteria_Empty(t *testing.T) {
-	result := expandDeviceGroupCriteria(nil)
-	if result != nil {
-		t.Errorf("expected nil for empty criteria, got %v", result)
+	for label, in := range map[string][]DeviceGroupCriteriaModel{"nil": nil, "empty": {}} {
+		result := expandDeviceGroupCriteria(in)
+		if result == nil || len(result) != 0 {
+			t.Errorf("%s input: expected a non-nil empty slice, got %#v", label, result)
+		}
 	}
 }
 

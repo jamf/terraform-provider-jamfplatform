@@ -252,6 +252,7 @@ func (r *AdcsResource) Schema(ctx context.Context, req resource.SchemaRequest, r
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated at plan time.

@@ -16,21 +16,25 @@ import (
 // SmartMobileDeviceGroupResourceModel is the Terraform model for a smart mobile
 // device group. The criteria element type is the shared criteria.CriterionModel
 // rather than a package-local copy, so the directory-service group resolve,
-// restore, read-back and suppression helpers take it without a bridging
-// conversion.
+// restore, read-back and suppression helpers take it with no conversion beyond
+// criteria.CriteriaModelsFromList and criteria.CriteriaStateValue.
+//
+// Criteria is a types.List rather than a Go slice because the attribute is
+// Optional+Computed: a create that omits it plans it unknown, and a slice cannot
+// hold an unknown (STYLE_GUIDE §Computed nested collections).
 //
 // There is deliberately no membership count here. Jamf Pro recomputes a smart
 // group's membership from inventory on its own schedule, so a count in resource
 // state would move without any configuration change and show as drift on every
 // refresh. The plural data source reports it instead.
 type SmartMobileDeviceGroupResourceModel struct {
-	ID          types.String              `tfsdk:"id"`
-	PlatformID  types.String              `tfsdk:"platform_id"`
-	Name        types.String              `tfsdk:"name"`
-	Description types.String              `tfsdk:"description"`
-	SiteID      types.String              `tfsdk:"site_id"`
-	Criteria    []criteria.CriterionModel `tfsdk:"criteria"`
-	Timeouts    resourceTimeouts.Value    `tfsdk:"timeouts"`
+	ID          types.String           `tfsdk:"id"`
+	PlatformID  types.String           `tfsdk:"platform_id"`
+	Name        types.String           `tfsdk:"name"`
+	Description types.String           `tfsdk:"description"`
+	SiteID      types.String           `tfsdk:"site_id"`
+	Criteria    types.List             `tfsdk:"criteria"`
+	Timeouts    resourceTimeouts.Value `tfsdk:"timeouts"`
 }
 
 // smartMobileDeviceGroupIdentityModel is the identity object for the resource,

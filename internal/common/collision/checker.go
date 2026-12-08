@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
@@ -152,6 +153,10 @@ type taggedEntry struct {
 // Checker holds the per-provider listing cache. A nil *Checker is valid and
 // checks nothing, which is how ModeOff is represented, so resources need no flag
 // check of their own.
+//
+// managed holds the objects a Read or Create has recorded, and planned the
+// objects a resource has been planned against from prior state. See NoteManaged
+// and NotePlan.
 type Checker struct {
 	cfg Config
 	sem chan struct{}
@@ -159,14 +164,48 @@ type Checker struct {
 	mu     sync.Mutex
 	sweeps map[string]*sweep
 
-	replacingMu sync.Mutex
-	replacing   map[string]map[string]bool
-
-	managedMu sync.Mutex
-	managed   map[string]map[string]bool
+	managed idSet
+	planned idSet
 
 	rulesMu sync.Mutex
 	rules   map[string][]Namespace
+}
+
+// idSet records object identifiers per Terraform resource type.
+type idSet struct {
+	mu  sync.Mutex
+	ids map[string]map[string]bool
+}
+
+func (s *idSet) add(resourceType, id string) {
+	if resourceType == "" || id == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.ids == nil {
+		s.ids = make(map[string]map[string]bool)
+	}
+	if s.ids[resourceType] == nil {
+		s.ids[resourceType] = make(map[string]bool)
+	}
+	s.ids[resourceType][id] = true
+}
+
+// matches reports whether any Terraform resource type has recorded the matched
+// object, under the identifier that type imports it by.
+func (s *idSet) matches(m Match) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if m.ResourceType != "" && s.ids[m.ResourceType][m.ID] {
+		return true
+	}
+	for resourceType, id := range m.AltIDs {
+		if s.ids[resourceType][id] {
+			return true
+		}
+	}
+	return false
 }
 
 // New returns a Checker for the configuration, or nil when the mode is off.
@@ -181,29 +220,47 @@ func New(cfg Config) *Checker {
 	}
 }
 
-// noteReplacing records that the object with this ID, managed by this resource
-// type, is being replaced in the current plan. Terraform plans the replacement
-// by calling the resource again with no prior state, so without the record the
-// object being replaced would collide with itself under its unchanged name.
-func (c *Checker) noteReplacing(resourceType, id string) {
-	if c == nil || id == "" {
-		return
+// NotePlan returns the identifier of the object a ModifyPlan call plans, or ""
+// on a create, and records an object planned from prior state.
+//
+// The identifier is read at idPath, the top-level "id" attribute when idPath is
+// empty, from prior state, or from the resource identity when prior state is
+// null. Terraform plans a replacement (-replace, or an attribute that requires
+// one) by calling PlanResourceChange a second time with null prior state and the
+// existing object's identity, and the framework passes that identity to
+// ModifyPlan, so the identity is what keeps a replacement from colliding with
+// the object it replaces. Every resource that wires the check names its identity
+// attribute after the state attribute it mirrors, so one path serves both.
+//
+// A tainted resource has neither: Terraform plans its replacement as a create,
+// with no prior state, private state or identity (Terraform 1.17.2,
+// NodeAbstractResourceInstance.plan). The only trace is the Read of the tainted
+// object earlier in the same plan, recorded by NoteManaged. Every other managed
+// object is planned from prior state as well, an orphan being destroyed included
+// when its resource runs the check on a destroy, and that plan is what this
+// records. A create matching an object that was read but not planned is
+// therefore taken to be a replacement and reported as a warning; see Check. It
+// is a no-op returning "" on a nil Checker.
+func (c *Checker) NotePlan(ctx context.Context, req resource.ModifyPlanRequest, resourceType string, idPath path.Path) string {
+	if c == nil {
+		return ""
 	}
-	c.replacingMu.Lock()
-	defer c.replacingMu.Unlock()
-	if c.replacing == nil {
-		c.replacing = make(map[string]map[string]bool)
+	if len(idPath.Steps()) == 0 {
+		idPath = path.Root("id")
 	}
-	if c.replacing[resourceType] == nil {
-		c.replacing[resourceType] = make(map[string]bool)
+	var id types.String
+	switch {
+	case !req.State.Raw.IsNull():
+		if diags := req.State.GetAttribute(ctx, idPath, &id); diags.HasError() {
+			return ""
+		}
+		c.planned.add(resourceType, id.ValueString())
+	case req.Identity != nil && !req.Identity.Raw.IsNull():
+		if diags := req.Identity.GetAttribute(ctx, idPath, &id); diags.HasError() {
+			return ""
+		}
 	}
-	c.replacing[resourceType][id] = true
-}
-
-func (c *Checker) isReplacing(resourceType, id string) bool {
-	c.replacingMu.Lock()
-	defer c.replacingMu.Unlock()
-	return c.replacing[resourceType][id]
+	return id.ValueString()
 }
 
 // NoteManaged records that the object with this ID is managed by a resource of
@@ -218,18 +275,10 @@ func (c *Checker) isReplacing(resourceType, id string) bool {
 // not unmanaged, and the message that offers an import says so. It is a no-op on
 // a nil Checker.
 func (c *Checker) NoteManaged(resourceType, id string) {
-	if c == nil || resourceType == "" || id == "" {
+	if c == nil {
 		return
 	}
-	c.managedMu.Lock()
-	defer c.managedMu.Unlock()
-	if c.managed == nil {
-		c.managed = make(map[string]map[string]bool)
-	}
-	if c.managed[resourceType] == nil {
-		c.managed[resourceType] = make(map[string]bool)
-	}
-	c.managed[resourceType][id] = true
+	c.managed.add(resourceType, id)
 }
 
 // NoteManagedState is NoteManaged for the ID held in a resource's state. A
@@ -282,22 +331,6 @@ func (c *Checker) rulesFor(resourceType string) []Namespace {
 	c.rulesMu.Lock()
 	defer c.rulesMu.Unlock()
 	return c.rules[resourceType]
-}
-
-// isManaged reports whether any Terraform resource type has recorded the matched
-// object as managed, under the identifier that type imports it by.
-func (c *Checker) isManaged(m Match) bool {
-	c.managedMu.Lock()
-	defer c.managedMu.Unlock()
-	if m.ResourceType != "" && c.managed[m.ResourceType][m.ID] {
-		return true
-	}
-	for resourceType, id := range m.AltIDs {
-		if c.managed[resourceType][id] {
-			return true
-		}
-	}
-	return false
 }
 
 // Enabled reports whether the checker will report anything.
@@ -355,13 +388,17 @@ func (c *Checker) load(ctx context.Context, ns Namespace) *sweep {
 }
 
 // Match is an existing object whose key collides with a planned one.
+//
+// Managed is set when this configuration already manages the object, so
+// importing it again is the wrong remedy. maybeReplaced is set on a create
+// whose match is managed but has not been planned from prior state, which is
+// how the replacement of a tainted resource looks; see NotePlan.
 type Match struct {
 	Entry
-	Noun         string
-	ResourceType string
-	// Managed is set when this configuration already manages the object under
-	// another address, so importing it again is the wrong remedy.
-	Managed bool
+	Noun          string
+	ResourceType  string
+	Managed       bool
+	maybeReplaced bool
 }
 
 // lookup reads the candidates of every Find source for one key, once per folded
@@ -425,12 +462,12 @@ func (m Match) AdoptID(resourceType string) (string, bool) {
 // find returns the existing objects colliding with key. An entry is the object
 // being planned, and is skipped, when selfID is the identifier its source or
 // its AltIDs gives for the resource type being planned.
-func (s *sweep) find(ns Namespace, key, selfID, resourceType string, extra []taggedEntry, replacing func(string) bool) []Match {
+func (s *sweep) find(ns Namespace, key, selfID, resourceType string, extra []taggedEntry) []Match {
 	want := ns.Collation.Fold(key)
 	var out []Match
 	for _, e := range append(append([]taggedEntry(nil), s.entries...), extra...) {
 		m := Match{Entry: e.Entry, Noun: e.source.Noun, ResourceType: e.source.ResourceType}
-		if id, ok := m.AdoptID(resourceType); ok && ((selfID != "" && id == selfID) || replacing(id)) {
+		if id, ok := m.AdoptID(resourceType); ok && selfID != "" && id == selfID {
 			continue
 		}
 		if ns.Collation.Fold(e.Key) != want {

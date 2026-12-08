@@ -15,7 +15,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/impact"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
@@ -132,16 +132,20 @@ func (r *PrinterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Optional:            true,
 			},
 			"make_default": schema.BoolAttribute{
-				MarkdownDescription: "Whether to set this printer as the default printer on target Macs when mapped. Defaults to `false`.",
+				MarkdownDescription: "Whether to set this printer as the default printer on target Macs when mapped. A new printer gets `false` when this is omitted. Omit to leave the current value untouched.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(false),
+				},
 			},
 			"use_generic": schema.BoolAttribute{
-				MarkdownDescription: "Whether to use the bundled macOS Generic.ppd. When `true` (the default), set none of `ppd`, `ppd_path` or `ppd_contents`: Jamf Pro ignores them, and the plan fails if you do. When `false`, `ppd_path` is required; `ppd` and `ppd_contents` alone make Jamf Pro fall back to the generic PPD.",
+				MarkdownDescription: "Whether to use the bundled macOS Generic.ppd. A new printer gets `true` when this is omitted. Omit to leave the current value untouched. When this is `true` or omitted, set none of `ppd`, `ppd_path` or `ppd_contents`: Jamf Pro ignores them, and the plan fails if you do. When `false`, `ppd_path` is required; `ppd` and `ppd_contents` alone make Jamf Pro fall back to the generic PPD.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(true),
+				},
 			},
 			"ppd": schema.StringAttribute{
 				MarkdownDescription: "Short name of the PPD file (e.g. `HP DeskJet 2600 series.ppd`). Only valid when `use_generic = false`. Plan-time error if set with `use_generic = true`.",
@@ -165,10 +169,12 @@ func (r *PrinterResource) Schema(ctx context.Context, req resource.SchemaRequest
 				Computed:            true,
 			},
 			"shared": schema.BoolAttribute{
-				MarkdownDescription: "Whether the printer is shared.",
+				MarkdownDescription: "Whether the printer is shared. A new printer gets `false` when this is omitted. Omit to leave the current value untouched.",
 				Optional:            true,
 				Computed:            true,
-				Default:             booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(false),
+				},
 			},
 			"os_requirements": schema.StringAttribute{
 				MarkdownDescription: "Operating-system version requirement for this printer (admin-UI Limitations tab). Free-text, typically a comma-separated list of macOS versions (e.g. `\"13.5.2, 16.6\"`).",
@@ -182,6 +188,7 @@ func (r *PrinterResource) Schema(ctx context.Context, req resource.SchemaRequest
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // ConfigValidators returns the cross-field validators evaluated against the

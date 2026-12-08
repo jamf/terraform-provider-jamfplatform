@@ -79,3 +79,28 @@ func TestBuildInput_PopulatedDisplayFieldsAndCriteria(t *testing.T) {
 		t.Errorf("expected 2 display fields, got %d", len(*out.DisplayFields))
 	}
 }
+
+// TestSiteIDForWrite pins the site id each write sends. A create that omits
+// site_id plans it Unknown and must send the no-site sentinel, never the empty
+// string an Unknown value renders as; a configured or carried value is sent as
+// is.
+func TestSiteIDForWrite(t *testing.T) {
+	tests := []struct {
+		name    string
+		planned types.String
+		want    string
+	}{
+		{name: "omitted on create", planned: types.StringUnknown(), want: noSiteID},
+		{name: "null", planned: types.StringNull(), want: noSiteID},
+		{name: "a site", planned: types.StringValue("7"), want: "7"},
+		{name: "the sentinel", planned: types.StringValue(noSiteID), want: noSiteID},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := siteIDForWrite(tc.planned)
+			if got == nil || *got != tc.want {
+				t.Fatalf("siteIDForWrite(%s) = %v, want %q", tc.planned, got, tc.want)
+			}
+		})
+	}
+}

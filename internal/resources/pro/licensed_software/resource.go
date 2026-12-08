@@ -39,6 +39,7 @@ import (
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -113,11 +114,10 @@ func (r *LicensedSoftwareResource) Schema(ctx context.Context, req resource.Sche
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseNonNullStateForUnknown()},
 			},
 			"platform": schema.StringAttribute{
-				MarkdownDescription: "**\"Platform\"** in the Jamf Pro admin UI. Platform the software is for. One of `Any`, `Mac`, or `Windows`. Defaults to `Any`.",
+				MarkdownDescription: "**\"Platform\"** in the Jamf Pro admin UI. Platform the software is for. One of `Any`, `Mac`, or `Windows`. A new record gets `Any` when this is omitted. Omit to leave the current value untouched.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString("Any"),
-				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseNonNullStateForUnknown()},
+				PlanModifiers:       []planmodifier.String{planmodifiers.CreateOnlyDefaultString("Any")},
 				Validators:          []validator.String{stringvalidator.OneOf("Any", "Mac", "Windows")},
 			},
 			"notes": schema.StringAttribute{
@@ -316,6 +316,7 @@ func (r *LicensedSoftwareResource) Schema(ctx context.Context, req resource.Sche
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf ProClassic client into the resource via the shared

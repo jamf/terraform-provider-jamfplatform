@@ -120,12 +120,11 @@ func TestBuildClassicSmartComputerGroupInput_EmitsNameSiteAndCriteria(t *testing
 	second.HasClosingParenthesis = types.BoolValue(true)
 
 	plan := SmartComputerGroupResourceModel{
-		Name:     types.StringValue("placeholder group"),
-		SiteID:   types.StringValue("7"),
-		Criteria: []criteria.CriterionModel{first, second},
+		Name:   types.StringValue("placeholder group"),
+		SiteID: types.StringValue("7"),
 	}
 
-	got := buildClassicSmartComputerGroupInput(plan)
+	got := buildClassicSmartComputerGroupInput(plan, []criteria.CriterionModel{first, second})
 
 	if got.Name == nil || *got.Name != "placeholder group" {
 		t.Errorf("name must always be emitted, got %v", got.Name)
@@ -168,11 +167,10 @@ func TestBuildClassicSmartComputerGroupInput_EmitsNameSiteAndCriteria(t *testing
 // one answers 409 "Unable to match computer".
 func TestBuildClassicSmartComputerGroupInput_SendsNoMembership(t *testing.T) {
 	plan := SmartComputerGroupResourceModel{
-		Name:     types.StringValue("placeholder group"),
-		Criteria: []criteria.CriterionModel{criterion("Notes", "has", "urgent")},
+		Name: types.StringValue("placeholder group"),
 	}
 
-	if got := buildClassicSmartComputerGroupInput(plan); got.Computers != nil {
+	if got := buildClassicSmartComputerGroupInput(plan, []criteria.CriterionModel{criterion("Notes", "has", "urgent")}); got.Computers != nil {
 		t.Errorf("a smart group must send no membership collection, got %+v", got.Computers)
 	}
 }
@@ -192,7 +190,7 @@ func TestBuildClassicSmartComputerGroupInput_CollapsesAnUnsetSiteToTheSentinel(t
 			got := buildClassicSmartComputerGroupInput(SmartComputerGroupResourceModel{
 				Name:   types.StringValue("placeholder group"),
 				SiteID: planned,
-			})
+			}, nil)
 			if got.Site == nil || got.Site.ID == nil {
 				t.Fatal("the site must always be emitted")
 			}

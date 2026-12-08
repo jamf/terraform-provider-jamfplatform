@@ -2319,17 +2319,13 @@ resource "jamfplatform_pro_policy" "test" {
 // Step 3 appends a fourth Delete account to prove List growth preserves
 // positional identity for indices 0–2.
 //
-// `DisableFileVault` is wired into the schema validator
-// (`stringvalidator.OneOf("Create", "Reset", "Delete", "DisableFileVault")`)
-// — the wire string is `DisableFileVault` without a trailing `2` despite
-// older documentation. The action is NOT exercised in this acceptance test
-// because the classic /policies endpoint silently strips
-// `<account><action>DisableFileVault</action></account>` entries from new
-// policies (round-trip returns no account, framework then reports
-// "produced inconsistent result after apply"). The action does survive on
-// policies created via the Jamf Pro UI, so the rejection appears to be
-// API-only. Manually-probe the precise wire shape needed before adding
-// acceptance coverage.
+// The fourth action, `DisableFileVault`, is refused at plan time
+// (disableFileVaultActionValidator, issue #599; the `acctdfv` case of
+// TestAccPolicyResource_PlanTimeChecks): the classic /policies endpoint
+// silently strips `<account><action>DisableFileVault</action></account>`
+// entries, so the round-trip returns no account and the apply used to fail
+// with "produced inconsistent result after apply". The action survives only
+// on policies edited in the Jamf Pro UI.
 func TestAccPolicyResource_AccountMaintenanceAccountsFullCoverage(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -3788,6 +3784,7 @@ func TestAccPolicyResource_PlanTimeChecks(t *testing.T) {
 		{"printeract", "", `printer_assignments = [{ id = "1" }]`, `(?s)action.*required`},
 		{"dockact", "", `dock_item_assignments = [{ id = "1" }]`, `(?s)action.*required`},
 		{"acctuser", "", `local_accounts = [{ action = "Reset" }]`, `(?s)username.*required`},
+		{"acctdfv", "", `local_accounts = [{ action = "DisableFileVault", username = "tf-acc-dfv" }]`, `(?s)Disable.*FileVault.*not.*supported`},
 		{"applynoid", "", `disk_encryption = { action = "apply" }`, `(?s)disk_encryption_configuration_id.*required`},
 		{"remnoid", "", `disk_encryption = { action = "remediate", remediate_key_type = "Institutional" }`, `(?s)remediate_disk_encryption_configuration_id.*required`},
 		{"noneauth", "", `disk_encryption = { action = "none", auth_restart = true }`, `(?s)auth_restart.*ignored`},

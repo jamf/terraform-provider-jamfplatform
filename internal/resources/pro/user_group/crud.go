@@ -19,6 +19,7 @@ package user_group
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
@@ -100,6 +101,10 @@ func (r *UserGroupResource) groupRefWorkaroundApplies(ctx context.Context) bool 
 // (a raw base64 value swapped for the equivalent group name, or vice versa).
 // Skips create (no prior state) and destroy (no plan); soft — any resolve
 // failure leaves the diff intact.
+//
+// A criteria list that is not settled yet, such as one built with a for
+// expression over a value known only at apply, has nothing to suppress, so it
+// returns before the whole-model decode (criteria.CriteriaSettledAtPlanTime).
 func (r *UserGroupResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.reportNameCollision(ctx, req, resp)
 
@@ -108,6 +113,11 @@ func (r *UserGroupResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	r.reportMembershipImpact(ctx, req, resp)
 
 	if req.Plan.Raw.IsNull() || req.State.Raw.IsNull() || (r.ldap == nil && r.groupRef == nil) {
+		return
+	}
+	settled, diags := criteria.CriteriaSettledAtPlanTime(ctx, req.Plan, path.Root("criteria"))
+	resp.Diagnostics.Append(diags...)
+	if !settled || resp.Diagnostics.HasError() {
 		return
 	}
 	var plan, state UserGroupResourceModel

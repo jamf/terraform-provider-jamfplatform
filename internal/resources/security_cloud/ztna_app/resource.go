@@ -72,27 +72,35 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/securitycloud"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
-// Server defaults for the security cards, reproduced as schema defaults.
+// Server defaults for the security cards, which a newly declared card gets for
+// each value it omits.
 //
 // Each card is a whole wire sub-object with non-pointer members, so a card the
 // configuration declares must supply every value: there is no way to send
-// "enabled" without also sending a risk level. Defaults keep each leaf known at
-// plan time, which is what makes a partially written card safe — without them an
-// omitted `deny_at_risk_level` would be unknown at plan time and the payload would
-// carry an empty string the enum refuses.
+// "enabled" without also sending a risk level. planmodifiers.CreateOnlyDefault*
+// keeps each leaf known at plan time, which is what makes a partially written card
+// safe — without it an omitted `deny_at_risk_level` would be unknown at plan time
+// and the payload would carry an empty string the enum refuses. It plans these
+// values only for a card that is new in the plan (the application is created, or
+// the card is added to the configuration) and carries the stored value for a card
+// already in state, so a value the configuration stops declaring is not reset. A
+// schema Default would reset it on every update (issue #610).
+//
+// An imported application starts with no cards in state (see Read), so adopting a
+// card after an import still writes these values for whatever the card omits.
+// Declaring the card is taking ownership of it.
 //
 // The values are Jamf's own, observed on 2026-08-30 by creating an application with
 // no `security` at all and reading back what the server stored. `deny_at_risk_level`
@@ -415,11 +423,14 @@ func securityControlSchemaAttributes() map[string]schema.Attribute {
 // cards.
 func securityEnabledAttribute() schema.Attribute {
 	return schema.BoolAttribute{
-		MarkdownDescription: "Whether this requirement is enforced. Defaults to `false`, matching Jamf " +
-			"Security Cloud's own default for a new application.",
+		MarkdownDescription: "Whether this requirement is enforced. A newly declared block gets `false` " +
+			"when this is omitted, matching Jamf Security Cloud's own default for a new application. Omit " +
+			"to leave the current value untouched.",
 		Optional: true,
 		Computed: true,
-		Default:  booldefault.StaticBool(defaultSecurityEnabled),
+		PlanModifiers: []planmodifier.Bool{
+			planmodifiers.CreateOnlyDefaultBool(defaultSecurityEnabled),
+		},
 	}
 }
 
@@ -428,11 +439,14 @@ func securityEnabledAttribute() schema.Attribute {
 func devicePushNotificationsAttribute() schema.Attribute {
 	return schema.BoolAttribute{
 		MarkdownDescription: "**\"Device push notifications\"** in the Jamf Security Cloud admin UI: " +
-			"whether the user is told when access is denied by this requirement. Defaults to `true`, " +
-			"matching Jamf Security Cloud's own default.",
+			"whether the user is told when access is denied by this requirement. A newly declared block " +
+			"gets `true` when this is omitted, matching Jamf Security Cloud's own default. Omit to leave " +
+			"the current value untouched.",
 		Optional: true,
 		Computed: true,
-		Default:  booldefault.StaticBool(defaultDevicePushNotifications),
+		PlanModifiers: []planmodifier.Bool{
+			planmodifiers.CreateOnlyDefaultBool(defaultDevicePushNotifications),
+		},
 	}
 }
 
@@ -440,13 +454,15 @@ func devicePushNotificationsAttribute() schema.Attribute {
 func denyAtRiskLevelAttribute() schema.Attribute {
 	return schema.StringAttribute{
 		MarkdownDescription: "**\"Deny access to devices starting at the following risk level\"** in the " +
-			"Jamf Security Cloud admin UI: " + markdownList(riskLevelValues()) + ". Defaults to `" +
-			labelFor(defaultDenyAtRiskLevelWireValue, riskLevelLabels) + "`, matching Jamf Security " +
-			"Cloud's own default. Jamf Security Cloud keeps this value even while the requirement is not " +
-			"enforced.",
+			"Jamf Security Cloud admin UI: " + markdownList(riskLevelValues()) + ". A newly declared block " +
+			"gets `" + labelFor(defaultDenyAtRiskLevelWireValue, riskLevelLabels) + "` when this is " +
+			"omitted, matching Jamf Security Cloud's own default. Omit to leave the current value " +
+			"untouched. Jamf Security Cloud keeps this value even while the requirement is not enforced.",
 		Optional: true,
 		Computed: true,
-		Default:  stringdefault.StaticString(labelFor(defaultDenyAtRiskLevelWireValue, riskLevelLabels)),
+		PlanModifiers: []planmodifier.String{
+			planmodifiers.CreateOnlyDefaultString(labelFor(defaultDenyAtRiskLevelWireValue, riskLevelLabels)),
+		},
 		Validators: []validator.String{
 			stringvalidator.OneOf(riskLevelValues()...),
 		},

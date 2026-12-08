@@ -74,7 +74,8 @@ func TestAccResource_ProSupervisionIdentity_RenameIntoManagedNameOffersNoImport(
 	one := "tf-acc-collide-managed-one-" + suffix
 	two := "tf-acc-collide-managed-two-" + suffix
 	pair := func(nameOne, nameTwo string) string {
-		return collisionResource("one", nameOne) + collisionResource("two", nameTwo)
+		return collisionResource("one", nameOne) + strings.Replace(collisionResource("two", nameTwo),
+			"\tdisplay_name", "\tdepends_on = [jamfplatform_pro_supervision_identity.one]\n\tdisplay_name", 1)
 	}
 
 	resource.Test(t, resource.TestCase{

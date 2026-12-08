@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/filters"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/listtimeouts"
@@ -200,7 +201,11 @@ func (r *SmartMobileDeviceGroupListResource) List(ctx context.Context, req list.
 				PlatformID: progroups.PlatformIDValue(byPlatformID, id.ValueString()),
 				Timeouts:   helpers.NewResourceTimeoutsNullValue(smartMobileDeviceGroupTimeoutAttributeTypes),
 			}
-			assignSmartMobileDeviceGroupResourceModel(&state, got)
+			result.Diagnostics.Append(assignSmartMobileDeviceGroupResourceModel(ctx, &state, got, criteria.FlattenMobileDeviceSmartGroupCriteria(&got.Criteria))...)
+			if result.Diagnostics.HasError() {
+				results = append(results, result)
+				continue
+			}
 			result.Diagnostics.Append(result.Resource.Set(ctx, &state)...)
 			if result.Diagnostics.HasError() {
 				results = append(results, result)

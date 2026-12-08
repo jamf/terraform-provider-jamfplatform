@@ -23,6 +23,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
@@ -115,9 +116,13 @@ func (r *UserExtensionAttributeResource) Schema(ctx context.Context, req resourc
 				},
 			},
 			"popup_menu_choices": schema.ListAttribute{
-				MarkdownDescription: "**\"Pop-up menu choices\"** in the Jamf Pro admin UI. Ordered list of choices presented for a pop-up menu attribute. Valid only when `input_type = \"Pop-up Menu\"` (optional even then). Omit to leave any existing entries untouched (they are not cleared on update); set to `[]` to clear them.",
+				MarkdownDescription: "**\"Pop-up menu choices\"** in the Jamf Pro admin UI. Ordered list of choices presented for a pop-up menu attribute. Valid only when `input_type = \"Pop-up Menu\"` (optional even then). Omit to leave any existing entries untouched (they are not cleared on update); set to `[]` to clear them. Changing `input_type` away from `Pop-up Menu` also clears them.",
 				Optional:            true,
+				Computed:            true,
 				ElementType:         types.StringType,
+				PlanModifiers: []planmodifier.List{
+					popupChoicesPlanModifier{},
+				},
 			},
 			"timeouts": timeouts.Attributes(ctx, timeouts.Opts{
 				Create: true,
@@ -127,6 +132,7 @@ func (r *UserExtensionAttributeResource) Schema(ctx context.Context, req resourc
 			}),
 		},
 	}
+	resp.Schema.Attributes = validators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro Classic client into the resource via the shared

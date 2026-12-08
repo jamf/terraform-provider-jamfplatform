@@ -74,6 +74,8 @@ func TestInputTypeValidator_Mobile(t *testing.T) {
 		{"dsam missing attribute", map[string]tftypes.Value{"input_type": str("DIRECTORY_SERVICE_ATTRIBUTE_MAPPING")}, true},
 		{"dsam empty attribute", map[string]tftypes.Value{"input_type": str("DIRECTORY_SERVICE_ATTRIBUTE_MAPPING"), "directory_service_attribute": str("")}, true},
 		{"text with popup", map[string]tftypes.Value{"input_type": str("TEXT"), "popup_menu_choices": popup("a")}, true},
+		{"text with empty popup", map[string]tftypes.Value{"input_type": str("TEXT"), "popup_menu_choices": popup()}, true},
+		{"popup with empty popup ok", map[string]tftypes.Value{"input_type": str("POPUP"), "popup_menu_choices": popup()}, false},
 		{"text with dsa", map[string]tftypes.Value{"input_type": str("TEXT"), "directory_service_attribute": str("mail")}, true},
 		{"popup with dsa", map[string]tftypes.Value{"input_type": str("POPUP"), "popup_menu_choices": popup("a"), "directory_service_attribute": str("mail")}, true},
 		{"dsam with popup", map[string]tftypes.Value{"input_type": str("DIRECTORY_SERVICE_ATTRIBUTE_MAPPING"), "directory_service_attribute": str("mail"), "popup_menu_choices": popup("a")}, true},

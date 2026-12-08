@@ -139,9 +139,9 @@ output "recent_macbooks_platform_id" {
 
 ### Optional
 
-- `criteria` (Attributes List) Criteria Jamf Pro evaluates to decide who is in the group, in evaluation order. A criterion naming a directory service group takes the group name and the provider resolves it, or the stored reference value if you already have one. Omit the attribute for a group with no criteria; an empty list is refused, because Jamf Pro reports such a group with no criteria at all and a configuration asking for an empty one would never settle. (see [below for nested schema](#nestedatt--criteria))
+- `criteria` (Attributes List) Criteria Jamf Pro evaluates to decide who is in the group, in evaluation order. A criterion naming a directory service group takes the group name and the provider resolves it, or the stored reference value if you already have one. Omitting the attribute leaves any existing criteria untouched; they are not cleared on an unrelated update. Set it to `[]` to remove all criteria, which makes the group match every computer. (see [below for nested schema](#nestedatt--criteria))
 - `description` (String) Free-text note stored beside the group. Dropping the attribute from a configuration that once set it keeps the stored text; set it to `""` to clear it.
-- `site_id` (String) Jamf Pro site the group belongs to. `-1` means no site, which is the default. A smart group in a site only ever contains computers assigned to that same site. An empty value and `0` are refused at plan time.
+- `site_id` (String) Jamf Pro site the group belongs to. `-1` means no site, which a new group gets when this is omitted. Omit to leave the current value untouched; set `-1` to clear the site. A smart group in a site only ever contains computers assigned to that same site. An empty value and `0` are refused at plan time.
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only

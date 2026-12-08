@@ -177,6 +177,7 @@ func (r *ScriptResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // optionalParameterAttribute returns the schema for a single script parameter slot.

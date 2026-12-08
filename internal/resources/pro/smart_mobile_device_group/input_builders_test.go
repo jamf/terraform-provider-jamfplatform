@@ -32,7 +32,7 @@ func TestBuildInput_MapsTheGroupScalars(t *testing.T) {
 		Name:        types.StringValue("Supervised iPads"),
 		Description: types.StringValue("Loan pool"),
 		SiteID:      types.StringValue("7"),
-	})
+	}, nil)
 
 	if got.GroupName != "Supervised iPads" {
 		t.Errorf("name: got %q", got.GroupName)
@@ -60,7 +60,7 @@ func TestBuildInput_AlwaysEmitsSite(t *testing.T) {
 		got := buildSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
 			Name:   types.StringValue("Group"),
 			SiteID: siteID,
-		})
+		}, nil)
 		if got.SiteID == nil {
 			t.Fatalf("%s site_id produced no site on the wire", name)
 		}
@@ -77,7 +77,7 @@ func TestBuildInput_AlwaysEmitsDescription(t *testing.T) {
 	got := buildSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
 		Name:        types.StringValue("Group"),
 		Description: types.StringNull(),
-	})
+	}, nil)
 	if got.GroupDescription == nil {
 		t.Fatal("description must always be emitted")
 	}
@@ -92,9 +92,8 @@ func TestBuildInput_AlwaysEmitsDescription(t *testing.T) {
 // because the builder never omits it.
 func TestBuildInput_EmptyCriteriaAreEmittedAsAnEmptyArray(t *testing.T) {
 	got := buildSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
-		Name:     types.StringValue("Group"),
-		Criteria: nil,
-	})
+		Name: types.StringValue("Group"),
+	}, nil)
 	if got.Criteria == nil {
 		t.Fatal("criteria must be emitted even when empty")
 	}
@@ -109,11 +108,10 @@ func TestBuildInput_EmptyCriteriaAreEmittedAsAnEmptyArray(t *testing.T) {
 func TestBuildInput_CriteriaPriorityIsThePosition(t *testing.T) {
 	got := buildSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
 		Name: types.StringValue("Group"),
-		Criteria: []criteria.CriterionModel{
-			criterion("Model", "like", "iPad"),
-			criterion("OS Version", "greater than", "18"),
-			criterion("Supervised", "is", "true"),
-		},
+	}, []criteria.CriterionModel{
+		criterion("Model", "like", "iPad"),
+		criterion("OS Version", "greater than", "18"),
+		criterion("Supervised", "is", "true"),
 	})
 	if got.Criteria == nil {
 		t.Fatal("criteria must be emitted")
@@ -144,7 +142,7 @@ func TestBuildClassicInput_MapsTheGroupScalars(t *testing.T) {
 		Name:        types.StringValue("Supervised iPads"),
 		Description: types.StringValue("Loan pool"),
 		SiteID:      types.StringValue("7"),
-	})
+	}, nil)
 
 	if got.Name == nil || *got.Name != "Supervised iPads" {
 		t.Errorf("name: got %v", got.Name)
@@ -177,7 +175,7 @@ func TestBuildClassicInput_AlwaysEmitsSite(t *testing.T) {
 		got := buildClassicSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
 			Name:   types.StringValue("Group"),
 			SiteID: siteID,
-		})
+		}, nil)
 		if got.Site == nil || got.Site.ID == nil {
 			t.Fatalf("%s site_id produced no site on the wire", name)
 		}
@@ -193,7 +191,7 @@ func TestBuildClassicInput_AlwaysEmitsSite(t *testing.T) {
 func TestBuildClassicInput_AlwaysEmitsName(t *testing.T) {
 	got := buildClassicSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
 		Name: types.StringNull(),
-	})
+	}, nil)
 	if got.Name == nil {
 		t.Fatal("name must always be emitted")
 	}
@@ -209,10 +207,9 @@ func TestBuildClassicInput_AlwaysEmitsName(t *testing.T) {
 func TestBuildClassicInput_CriteriaGoThroughTheSharedClassicBuilder(t *testing.T) {
 	got := buildClassicSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
 		Name: types.StringValue("Group"),
-		Criteria: []criteria.CriterionModel{
-			criterion("Model", "like", "iPad"),
-			criterion("Battery Level", "has", "40"),
-		},
+	}, []criteria.CriterionModel{
+		criterion("Model", "like", "iPad"),
+		criterion("Battery Level", "has", "40"),
 	})
 	if got.Criteria == nil || got.Criteria.Criterion == nil {
 		t.Fatal("criteria must be emitted")
@@ -240,9 +237,8 @@ func TestBuildClassicInput_CriteriaGoThroughTheSharedClassicBuilder(t *testing.T
 // always present.
 func TestBuildClassicInput_EmptyCriteriaAreEmittedAsAnEmptyElement(t *testing.T) {
 	got := buildClassicSmartMobileDeviceGroupInput(SmartMobileDeviceGroupResourceModel{
-		Name:     types.StringValue("Group"),
-		Criteria: nil,
-	})
+		Name: types.StringValue("Group"),
+	}, nil)
 	if got.Criteria == nil || got.Criteria.Criterion == nil {
 		t.Fatal("the criteria element must be emitted even when empty")
 	}

@@ -73,7 +73,7 @@ data "jamfplatform_device_groups" "name_does_not_contain" {
 
 ### Optional
 
-- `filter` (Attributes List) Declarative RSQL filter clauses. Each block represents one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
+- `filter` (Attributes List) Declarative RSQL filter clauses. Each entry is one selector/operator/argument clause. (see [below for nested schema](#nestedatt--filter))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
 
 ### Read-Only

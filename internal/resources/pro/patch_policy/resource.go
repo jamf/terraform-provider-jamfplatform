@@ -132,7 +132,7 @@ func (r *PatchPolicyResource) Schema(ctx context.Context, req resource.SchemaReq
 				Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
 			},
 			"enabled": schema.BoolAttribute{
-				MarkdownDescription: "Whether the patch policy is enabled. A policy can be enabled only when its scope resolves to at least one in-site smart group. Jamf Pro applies its own default on create. Omit to leave the current value untouched; set `true`/`false` to change it.",
+				MarkdownDescription: "Whether the patch policy is enabled. Jamf Pro applies its own default on create. Omit to leave the current value untouched; set `true`/`false` to change it.",
 				Optional:            true,
 				Computed:            true,
 				PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
@@ -391,6 +391,7 @@ func (r *PatchPolicyResource) Schema(ctx context.Context, req resource.SchemaReq
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf ProClassic client into the resource via the shared

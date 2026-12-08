@@ -244,6 +244,7 @@ func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaReque
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf ProClassic client into the resource via the shared
@@ -281,6 +282,10 @@ func (r *MobileAppResource) ImportState(ctx context.Context, req resource.Import
 // ("Problem matching limitation user group"). Best-effort: a search transport
 // error or an unconfigured directory downgrades to a warning. No-op on destroy
 // (null plan) and when no scope groups are declared.
+//
+// The group sets are read one at a time rather than by decoding the whole plan,
+// so a wholly unknown block cannot fail the plan
+// (scope.ValidatePlannedDirectoryServiceUserGroupNames).
 func (r *MobileAppResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Runs ahead of any guard below: an object entering or leaving management
 	// changes what its scope receives, so creates and destroys are reported too.
@@ -291,25 +296,7 @@ func (r *MobileAppResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 		return
 	}
 
-	var plan MobileAppResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Scope == nil {
-		return
-	}
-
-	scopeRoot := path.Root("scope")
-	if plan.Scope.Limitations != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Limitations.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("limitations").AtName("directory_service_user_group_names"),
-		)...)
-	}
-	if plan.Scope.Exclusions != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Exclusions.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("exclusions").AtName("directory_service_user_group_names"),
-		)...)
-	}
+	resp.Diagnostics.Append(scope.ValidatePlannedDirectoryServiceUserGroupNames(ctx, r.ldapSearcher, req.Plan, path.Root("scope"))...)
 }
 
 // optComputedString returns an Optional+Computed StringAttribute carried by

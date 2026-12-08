@@ -19,7 +19,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -99,10 +98,10 @@ func (r *AdvancedVolumePurchasingContentSearchResource) Schema(ctx context.Conte
 				},
 			},
 			"site_id": schema.StringAttribute{
-				MarkdownDescription: "Optional Jamf Pro site ID to scope the search. Omit, or set `-1`, to leave unscoped (Jamf Pro reports the `NONE` site, id `-1`). An empty value and `0` are refused at plan time.",
+				MarkdownDescription: "Optional Jamf Pro site ID to scope the search. `-1` means no site, which a new search gets when this is omitted. Omit to leave the current value untouched; set `-1` to clear the site. An empty value and `0` are refused at plan time.",
 				Optional:            true,
 				Computed:            true,
-				Default:             stringdefault.StaticString(noSiteID),
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 				Validators: []validator.String{
 					commonvalidators.ClearableReferenceID("site"),
 				},
@@ -135,6 +134,7 @@ func (r *AdvancedVolumePurchasingContentSearchResource) Schema(ctx context.Conte
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf Pro client into the resource via the shared

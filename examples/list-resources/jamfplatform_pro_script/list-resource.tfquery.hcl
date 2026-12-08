@@ -3,10 +3,12 @@ list "jamfplatform_pro_script" "before_run_scripts" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "priority"
-      argument = "BEFORE"
-    }
+    filter = [
+      {
+        selector = "priority"
+        argument = "BEFORE"
+      }
+    ]
   }
 }
 
@@ -15,9 +17,11 @@ list "jamfplatform_pro_script" "scripts_by_name_prefix" {
   provider = jamfplatform
 
   config {
-    filter {
-      selector = "name"
-      argument = "Cleanup*"
-    }
+    filter = [
+      {
+        selector = "name"
+        argument = "Cleanup*"
+      }
+    ]
   }
 }

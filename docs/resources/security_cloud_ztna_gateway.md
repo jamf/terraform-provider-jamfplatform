@@ -143,7 +143,7 @@ Valid values: `Africa - Cape Town`, `Asia - Hong Kong`, `Asia - Japan`, `Asia - 
 
 ### Optional
 
-- `enabled` (Boolean) Whether the deployment is active. A disabled gateway reports its status as `DISABLED` and carries no traffic. Defaults to `true`. Disabling a gateway reports `PENDING` for a few seconds before it settles, so an apply that disables one waits for `DISABLED` in the same way an apply that enables one waits for `UP`. Either way the status recorded is the settled one, not the transient.
+- `enabled` (Boolean) Whether the deployment is active. A disabled gateway reports its status as `DISABLED` and carries no traffic. A new gateway gets `true` when this is omitted. Omit to leave the current value untouched. Disabling a gateway reports `PENDING` for a few seconds before it settles, so an apply that disables one waits for `DISABLED` in the same way an apply that enables one waits for `UP`. Either way the status recorded is the settled one, not the transient.
 - `ipsec` (Attributes) IPsec tunnel configuration. Present on a dedicated IPsec gateway, absent on a dedicated internet gateway. Adding or removing the whole block replaces the gateway. (see [below for nested schema](#nestedatt--ipsec))
 - `ipsec_source_ip_addresses` (Set of String) **"Jamf Security Cloud IPsec source IP addresses"** in the Jamf Security Cloud admin UI: the addresses IPsec traffic from Jamf Security Cloud originates from, which your firewall must allow. Supply both addresses your egress region offers for dynamic addressing, or one to pin a single source address. Required on an IPsec gateway: Jamf Security Cloud refuses to create one without an address. Leave it unset on a dedicated internet gateway.
 

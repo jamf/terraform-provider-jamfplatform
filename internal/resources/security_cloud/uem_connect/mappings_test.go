@@ -166,11 +166,11 @@ func TestDocumentedDefaultsAreInTheirVocabularies(t *testing.T) {
 	}
 }
 
-// TestDefaultAutoDeleteBehaviourIsAccepted pins the schema default against the
+// TestDefaultAutoDeleteBehaviourIsAccepted pins the create value against the
 // validator that guards the same attribute.
 func TestDefaultAutoDeleteBehaviourIsAccepted(t *testing.T) {
 	if _, ok := uemAutoDeleteBehaviourToWire[defaultUEMAutoDeleteBehaviour]; !ok {
-		t.Errorf("schema default %q has no wire equivalent", defaultUEMAutoDeleteBehaviour)
+		t.Errorf("create value %q has no wire equivalent", defaultUEMAutoDeleteBehaviour)
 	}
 }
 

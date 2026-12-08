@@ -382,10 +382,11 @@ func (r *PolicyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
 						"action": schema.StringAttribute{
-							MarkdownDescription: "Account action. Required. Valid values: `Create`, `Reset`, `Delete`, `DisableFileVault`. The admin UI labels the last action \"Disable FileVault\"; supply `DisableFileVault` here, with no trailing `2`. Jamf Pro silently strips `DisableFileVault` account entries on both create and update: they do not round-trip, and the policy reports no such account afterwards. That holds regardless of whether the username exists, which sibling accounts are present, or what extra fields are sent. Only the Jamf Pro web UI can persist this action. Avoid `DisableFileVault` in Terraform-managed policies; it produces a perpetual diff.",
+							MarkdownDescription: "Account action. Required. Valid values: " + markdownValueList(writableAccountActions()) + ". `DisableFileVault` is not accepted: Jamf Pro does not keep a Disable FileVault account action written by Terraform, and it can be set only in the Jamf Pro admin UI.",
 							Required:            true,
 							Validators: []validator.String{
 								stringvalidator.OneOf(proclassic.PolicyAccountMaintenanceAccountsAccountItemActionValues()...),
+								disableFileVaultActionValidator{},
 							},
 						},
 						"username": schema.StringAttribute{
@@ -580,6 +581,7 @@ func (r *PolicyResource) Schema(ctx context.Context, req resource.SchemaRequest,
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires the Jamf ProClassic client into the resource via the shared
@@ -629,6 +631,11 @@ func (r *PolicyResource) ConfigValidators(context.Context) []resource.ConfigVali
 // plan error instead of the apply-time 409 ("Problem matching limitation user
 // group"). Best-effort: search errors / unconfigured LDAP downgrade to a
 // warning. No-op on destroy and when no scope groups are declared.
+//
+// The group sets are read one at a time rather than by decoding the whole plan,
+// so a wholly unknown block, such as `scope` built from another resource's
+// attribute, cannot fail the plan
+// (scope.ValidatePlannedDirectoryServiceUserGroupNames).
 func (r *PolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	r.reportNameCollision(ctx, req, resp)
 	r.reportScopeImpact(ctx, req, resp)
@@ -640,24 +647,7 @@ func (r *PolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlan
 	if r.ldapSearcher == nil || req.Plan.Raw.IsNull() {
 		return
 	}
-	var plan PolicyResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Scope == nil {
-		return
-	}
-	scopeRoot := path.Root("scope")
-	if plan.Scope.Limitations != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Limitations.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("limitations").AtName("directory_service_user_group_names"),
-		)...)
-	}
-	if plan.Scope.Exclusions != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Exclusions.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("exclusions").AtName("directory_service_user_group_names"),
-		)...)
-	}
+	resp.Diagnostics.Append(scope.ValidatePlannedDirectoryServiceUserGroupNames(ctx, r.ldapSearcher, req.Plan, path.Root("scope"))...)
 }
 
 // reportScopeImpact emits the plan-time impact alert for a scope change. A policy
@@ -1001,8 +991,11 @@ func dateTimeLimitationsAttributes() map[string]schema.Attribute {
 // scriptsOrderNote and packagesOrderNote describe the two policy lists Jamf Pro
 // re-sorts. Wire-probed 2026-11-11 against the EU sandbox through PUT
 // /policies/id/{id} and a full GET after each write (issue #568): scripts are
-// stored sorted by script id, then by priority with After ahead of Before, and
-// entries sharing both keep the order sent, parameters included; packages are
+// stored sorted by script name, then by priority with After ahead of Before, and
+// entries sharing both keep the order sent, parameters included (the 2026-11-11
+// data had name order equal to id order; a 2026-11-30 probe on Jamf Pro 11.34.0
+// with scripts named c, a, b created in that order returned a, b, c, issue
+// #600); packages are
 // stored sorted by package name, and entries for one package keep the order
 // sent. Every repeat is kept. Writing the same entries in three further orders
 // (groups reversed, interleaved, Before first), with repeated scripts carrying
@@ -1012,8 +1005,8 @@ func dateTimeLimitationsAttributes() map[string]schema.Attribute {
 // (helpers.AlignToPrior), which is why such a reorder plans exactly once.
 const (
 	scriptsOrderNote = "The same script may be listed more than once, for example with different parameters. " +
-		"Jamf Pro stores the list sorted by script ID and then by `priority`, `After` before `Before`; entries with the same script ID and priority keep the order written. " +
-		"Writing the list in another order does not change what Jamf Pro stores. The provider keeps the order you wrote, so moving an entry past one with a different script ID or priority plans one update that changes nothing in Jamf Pro, and the next plan is empty."
+		"Jamf Pro stores the list sorted by script name and then by `priority`, `After` before `Before`; entries with the same script and priority keep the order written. " +
+		"Writing the list in another order does not change what Jamf Pro stores. The provider keeps the order you wrote, so moving an entry past one with a different script or priority plans one update that changes nothing in Jamf Pro, and the next plan is empty."
 	packagesOrderNote = "The same package may be listed more than once. " +
 		"Jamf Pro stores the list sorted by package name; entries for the same package keep the order written. " +
 		"Writing the list in another order does not change what Jamf Pro stores. The provider keeps the order you wrote, so moving an entry past a different package plans one update that changes nothing in Jamf Pro, and the next plan is empty."

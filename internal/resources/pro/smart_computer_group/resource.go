@@ -55,14 +55,13 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
-	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
@@ -198,23 +197,23 @@ func (r *SmartComputerGroupResource) Schema(ctx context.Context, req resource.Sc
 				},
 			},
 			"site_id": schema.StringAttribute{
-				MarkdownDescription: "Jamf Pro site the group belongs to. `" + progroups.NoSiteID + "` means no site, which is the default. A smart group in a site only ever contains computers assigned to that same site. An empty value and `0` are refused at plan time.",
+				MarkdownDescription: "Jamf Pro site the group belongs to. `" + progroups.NoSiteID + "` means no site, which a new group gets when this is omitted. Omit to leave the current value untouched; set `" + progroups.NoSiteID + "` to clear the site. A smart group in a site only ever contains computers assigned to that same site. An empty value and `0` are refused at plan time.",
 				Optional:            true,
 				Computed:            true,
 				Validators:          []validator.String{commonvalidators.ClearableReferenceID("site")},
-				Default:             stringdefault.StaticString(progroups.NoSiteID),
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"criteria": schema.ListNestedAttribute{
-				MarkdownDescription: "Criteria Jamf Pro evaluates to decide who is in the group, in evaluation order. A criterion naming a directory service group takes the group name and the provider resolves it, or the stored reference value if you already have one. Omit the attribute for a group with no criteria; an empty list is refused, because Jamf Pro reports such a group with no criteria at all and a configuration asking for an empty one would never settle.",
+				MarkdownDescription: "Criteria Jamf Pro evaluates to decide who is in the group, in evaluation order. A criterion naming a directory service group takes the group name and the provider resolves it, or the stored reference value if you already have one. Omitting the attribute leaves any existing criteria untouched; they are not cleared on an unrelated update. Set it to `[]` to remove all criteria, which makes the group match every computer.",
 				Optional:            true,
-				Validators: []validator.List{
-					listvalidator.SizeAtLeast(1),
-				},
+				Computed:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: criteria.CriterionAttributes(criteria.Operators),
+				},
+				PlanModifiers: []planmodifier.List{
+					listplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"timeouts": timeouts.Attributes(ctx, timeouts.Opts{
@@ -227,6 +226,7 @@ func (r *SmartComputerGroupResource) Schema(ctx context.Context, req resource.Sc
 			}),
 		},
 	}
+	resp.Schema.Attributes = commonvalidators.RejectAstralCharacters(resp.Schema.Attributes)
 }
 
 // Configure wires both clients into the resource through the shared

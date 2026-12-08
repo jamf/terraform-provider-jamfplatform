@@ -112,13 +112,13 @@ Required:
 
 Optional:
 
-- `enabled` (Boolean) Whether the Entra ID connection is enabled. Defaults to `true`.
+- `enabled` (Boolean) Whether the Entra ID connection is enabled. A new Cloud Identity Provider gets `true` when this is omitted. Omit to leave the current value untouched.
 - `mappings` (Attributes) Entra ID attribute mappings. Omit the block to leave the connection's current mappings untouched. Jamf Pro supplies no defaults here, so a connection created without the block has all eleven mappings empty. Declare it and Terraform owns every field: a field you leave out inside the block clears that mapping. (see [below for nested schema](#nestedatt--entra_id--mappings))
-- `membership_calculation_optimization_enabled` (Boolean) Whether membership-calculation optimization is enabled. Defaults to `false`.
-- `search_timeout` (Number) Search timeout in seconds. Defaults to `30`.
-- `transitive_directory_membership_enabled` (Boolean) Whether transitive directory membership is enabled. Defaults to `false`.
-- `transitive_membership_enabled` (Boolean) Whether transitive group membership is enabled. Defaults to `false`.
-- `transitive_membership_user_field` (String) User field used for transitive membership lookups. Defaults to `userPrincipalName`.
+- `membership_calculation_optimization_enabled` (Boolean) Whether membership-calculation optimization is enabled. A new Cloud Identity Provider gets `false` when this is omitted. Omit to leave the current value untouched.
+- `search_timeout` (Number) Search timeout in seconds. A new Cloud Identity Provider gets `30` when this is omitted. Omit to leave the current value untouched.
+- `transitive_directory_membership_enabled` (Boolean) Whether transitive directory membership is enabled. A new Cloud Identity Provider gets `false` when this is omitted. Omit to leave the current value untouched.
+- `transitive_membership_enabled` (Boolean) Whether transitive group membership is enabled. A new Cloud Identity Provider gets `false` when this is omitted. Omit to leave the current value untouched.
+- `transitive_membership_user_field` (String) User field used for transitive membership lookups. A new Cloud Identity Provider gets `userPrincipalName` when this is omitted. Omit to leave the current value untouched.
 
 Read-Only:
 
@@ -166,14 +166,14 @@ Required:
 
 Optional:
 
-- `connection_timeout` (Number) **"Connection timeout"** in the Jamf Pro admin UI, in seconds. Defaults to `15`.
+- `connection_timeout` (Number) **"Connection timeout"** in the Jamf Pro admin UI, in seconds. A new Cloud Identity Provider gets `15` when this is omitted. Omit to leave the current value untouched.
 - `connection_type` (String) **"Connection type"** in the Jamf Pro admin UI. Defaults to `LDAPS`.
-- `enabled` (Boolean) Whether the Google LDAP connection is enabled. Defaults to `true`.
-- `membership_calculation_optimization_enabled` (Boolean) Whether membership-calculation optimization is enabled. Defaults to `false`.
-- `port` (Number) **"Port"** in the Jamf Pro admin UI. LDAPS port. Defaults to `636`.
-- `search_timeout` (Number) **"Search timeout"** in the Jamf Pro admin UI, in seconds. Defaults to `60`.
-- `server_url` (String) **"Server"** in the Jamf Pro admin UI. Google Secure LDAP hostname. Defaults to `ldap.google.com`.
-- `use_wildcards` (Boolean) **"Use wildcards"** in the Jamf Pro admin UI. Defaults to `true`.
+- `enabled` (Boolean) Whether the Google LDAP connection is enabled. A new Cloud Identity Provider gets `true` when this is omitted. Omit to leave the current value untouched.
+- `membership_calculation_optimization_enabled` (Boolean) Whether membership-calculation optimization is enabled. A new Cloud Identity Provider gets `false` when this is omitted. Omit to leave the current value untouched.
+- `port` (Number) **"Port"** in the Jamf Pro admin UI. LDAPS port. A new Cloud Identity Provider gets `636` when this is omitted. Omit to leave the current value untouched.
+- `search_timeout` (Number) **"Search timeout"** in the Jamf Pro admin UI, in seconds. A new Cloud Identity Provider gets `60` when this is omitted. Omit to leave the current value untouched.
+- `server_url` (String) **"Server"** in the Jamf Pro admin UI. Google Secure LDAP hostname. A new Cloud Identity Provider gets `ldap.google.com` when this is omitted. Omit to leave the current value untouched.
+- `use_wildcards` (Boolean) **"Use wildcards"** in the Jamf Pro admin UI. A new Cloud Identity Provider gets `true` when this is omitted. Omit to leave the current value untouched.
 
 <a id="nestedatt--google--server--keystore"></a>
 ### Nested Schema for `google.server.keystore`

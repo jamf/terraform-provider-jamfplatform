@@ -16,7 +16,3 @@ var classTimeoutAttributeTypes = map[string]attr.Type{
 	"update": types.StringType,
 	"delete": types.StringType,
 }
-
-// noSiteID is the Jamf Pro sentinel for "no site assignment" — the classic API
-// emits <site><id>-1</id><name>NONE</name></site> when no site is set.
-const noSiteID = "-1"

@@ -157,28 +157,15 @@ const privateKeyServerNow = "payload_server_now"
 // a clear plan error instead of the apply-time 409 ("Problem matching
 // limitation user group"). No-op on destroy (null plan), when LDAP is not yet
 // configured, and when no scope groups are declared.
+//
+// The group sets are read one at a time rather than by decoding the whole plan,
+// so a wholly unknown block cannot fail the plan
+// (scope.ValidatePlannedDirectoryServiceUserGroupNames).
 func (r *Resource) preflightScopeGroups(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if r.ldapSearcher == nil || req.Plan.Raw.IsNull() {
 		return
 	}
-	var plan ResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || plan.Scope == nil {
-		return
-	}
-	scopeRoot := path.Root("scope")
-	if plan.Scope.Limitations != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Limitations.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("limitations").AtName("directory_service_user_group_names"),
-		)...)
-	}
-	if plan.Scope.Exclusions != nil {
-		resp.Diagnostics.Append(scope.ValidateDirectoryServiceUserGroupNames(
-			ctx, r.ldapSearcher, plan.Scope.Exclusions.DirectoryServiceUserGroupNames,
-			scopeRoot.AtName("exclusions").AtName("directory_service_user_group_names"),
-		)...)
-	}
+	resp.Diagnostics.Append(scope.ValidatePlannedDirectoryServiceUserGroupNames(ctx, r.ldapSearcher, req.Plan, path.Root("scope"))...)
 }
 
 // ModifyPlan sequences the plan-time hooks so each one sees what it needs:
@@ -241,30 +228,38 @@ func (r *Resource) ModifyPlan(ctx context.Context, req resource.ModifyPlanReques
 // When either reference is empty (freshly imported, pre-tracking resources)
 // it falls back to the legacy two-way intersection compare via
 // PayloadsSemanticallyEqual.
+//
+// It reads and rewrites only the `general` block. Decoding the whole plan into
+// ResourceModel would fail the plan whenever `scope` or `self_service` is
+// wholly unknown, because the model holds them as struct pointers
+// (helpers.KnownObjectAt). A wholly unknown `general` skips the heal, which is
+// safe to repeat during apply: every value the heal can write sits inside
+// `general`, so all of them were unknown in the first plan.
 func (r *Resource) healPayloadPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	var plan ResourceModel
-	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	generalPath := path.Root("general")
+	planGeneral, diags := helpers.KnownObjectAt[GeneralModel](ctx, req.Plan, generalPath)
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	var state ResourceModel
-	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	stateGeneral, diags := helpers.KnownObjectAt[GeneralModel](ctx, req.State, generalPath)
+	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	if plan.General == nil || state.General == nil {
+	if planGeneral == nil || stateGeneral == nil {
 		return
 	}
-	if plan.General.Payloads.IsNull() || plan.General.Payloads.IsUnknown() {
+	if planGeneral.Payloads.IsNull() || planGeneral.Payloads.IsUnknown() {
 		return
 	}
-	if state.General.Payloads.IsNull() {
+	if stateGeneral.Payloads.IsNull() {
 		return
 	}
 
-	planBytes := []byte(plan.General.Payloads.ValueString())
-	stateBytes := []byte(state.General.Payloads.ValueString())
+	planBytes := []byte(planGeneral.Payloads.ValueString())
+	stateBytes := []byte(stateGeneral.Payloads.ValueString())
 	if string(planBytes) == string(stateBytes) {
 		return
 	}
@@ -318,7 +313,7 @@ func (r *Resource) healPayloadPlan(ctx context.Context, req resource.ModifyPlanR
 					"plan_bytes":  len(planBytes),
 					"state_bytes": len(stateBytes),
 				})
-				plan.General.Payloads = state.General.Payloads
+				planGeneral.Payloads = stateGeneral.Payloads
 				// The byte-only payload change made the framework propose an
 				// update on `general`, which marked every Computed-null-config
 				// sibling Unknown. UseStateForUnknown restores most of them, but
@@ -328,13 +323,13 @@ func (r *Resource) healPayloadPlan(ctx context.Context, req resource.ModifyPlanR
 				// state when its id is unchanged — otherwise the spurious Unknown
 				// keeps the plan a non-empty update. When an id *is* changing in the
 				// same plan, leave the name Unknown so STYLE_GUIDE §Server-derived computed fields still holds.
-				if plan.General.CategoryID.Equal(state.General.CategoryID) {
-					plan.General.CategoryName = state.General.CategoryName
+				if planGeneral.CategoryID.Equal(stateGeneral.CategoryID) {
+					planGeneral.CategoryName = stateGeneral.CategoryName
 				}
-				if plan.General.SiteID.Equal(state.General.SiteID) {
-					plan.General.SiteName = state.General.SiteName
+				if planGeneral.SiteID.Equal(stateGeneral.SiteID) {
+					planGeneral.SiteName = stateGeneral.SiteName
 				}
-				resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+				resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, generalPath, planGeneral)...)
 				return
 			case payloadhelpers.DecisionApply:
 				tflog.Info(ctx, "payload three-way: Apply (user HCL changed since last apply)", map[string]any{
@@ -368,7 +363,7 @@ func (r *Resource) healPayloadPlan(ctx context.Context, req resource.ModifyPlanR
 				"plan_bytes":  len(planBytes),
 				"state_bytes": len(stateBytes),
 			})
-		plan.General.Payloads = state.General.Payloads
+		planGeneral.Payloads = stateGeneral.Payloads
 		// Same collateral-Unknown restore as the three-way NoOp branch above.
 		// The byte-only payload change made the framework propose an update on
 		// `general`, marking category_name / site_name Unknown (they lack
@@ -379,12 +374,12 @@ func (r *Resource) healPayloadPlan(ctx context.Context, req resource.ModifyPlanR
 		// scoped device. A payload-only NoOp cannot have changed either id, so
 		// restore each derived name from state when its id is unchanged; when an
 		// id is genuinely changing, leave the name Unknown so STYLE_GUIDE §Server-derived computed fields still holds.
-		if plan.General.CategoryID.Equal(state.General.CategoryID) {
-			plan.General.CategoryName = state.General.CategoryName
+		if planGeneral.CategoryID.Equal(stateGeneral.CategoryID) {
+			planGeneral.CategoryName = stateGeneral.CategoryName
 		}
-		if plan.General.SiteID.Equal(state.General.SiteID) {
-			plan.General.SiteName = state.General.SiteName
+		if planGeneral.SiteID.Equal(stateGeneral.SiteID) {
+			planGeneral.SiteName = stateGeneral.SiteName
 		}
-		resp.Diagnostics.Append(resp.Plan.Set(ctx, &plan)...)
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, generalPath, planGeneral)...)
 	}
 }

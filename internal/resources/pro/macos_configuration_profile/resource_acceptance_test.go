@@ -1376,6 +1376,29 @@ func TestAccResource_MacOSConfigurationProfile_LineWrappedConsentTextRejected(t 
 	})
 }
 
+// TestAccResource_MacOSConfigurationProfile_SignedOrNonPlistPayloadRejected
+// pins issue #607: a signed profile, as filebase64() text or as PEM, and a
+// payload that is no plist document at all are refused at plan time. Jamf Pro
+// answers each with a bare `409 Unable to update the database`. Every step
+// fails before any request is sent, so none creates an object. signedBase64 is
+// the opening of an `openssl cms -sign -outform der` envelope; the validator
+// reads only the prefix.
+func TestAccResource_MacOSConfigurationProfile_SignedOrNonPlistPayloadRejected(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	name := "tf-acc-mcp-signed-" + testhelpers.RunSuffix()
+	const signedBase64 = "MIILLAYJKoZIhvcNAQcCoIILHTCCCxkCAQExCzAJBgUrDgMCGgUA"
+	signed := regexp.MustCompile(`Signed\s+configuration\s+profiles`)
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: configMinimal(name, signedBase64+"\n"), PlanOnly: true, ExpectError: signed},
+			{Config: configMinimal(name, "-----BEGIN PKCS7-----\n"+signedBase64+"\n-----END PKCS7-----\n"), PlanOnly: true, ExpectError: signed},
+			{Config: configMinimal(name, "not a plist at all\n"), PlanOnly: true, ExpectError: regexp.MustCompile(`not\s+a\s+plist\s+document`)},
+		},
+	})
+}
+
 // TestAccResource_MacOSConfigurationProfile_ConsentTextCarriageReturns is the
 // paired positive case: the same mSCP profile with its line wrapping expressed
 // as `&#13;` character references. Jamf Pro keeps carriage returns in every
