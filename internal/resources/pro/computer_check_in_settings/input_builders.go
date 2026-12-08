@@ -12,12 +12,14 @@ import (
 // payload. The Client Check-In API is a full-replace PUT, so every field is emitted
 // on every write.
 //
-// The eight startup/login toggles are Optional+Computed with UseStateForUnknown:
+// The seven startup/login toggles are Optional+Computed with UseStateForUnknown:
 // on update an omitted toggle is a known prior value (preserved). On first create
 // there is no prior state, so a `current` merge base — the live settings read in
 // Create — supplies the value for any toggle the user omitted, so the singleton is
 // adopted rather than reset to `false`. On update current is nil (USFU already
 // filled the plan). check_in_frequency is Required, so it is always sent from plan.
+// enableLocalConfigurationProfiles has no attribute and is always carried from current,
+// so the full-replace write leaves it as found.
 func buildComputerCheckInSettingsInput(plan ComputerCheckInSettingsResourceModel, current *pro.ClientCheckInV3) *pro.ClientCheckInV3 {
 	checkInFrequency := int(plan.CheckInFrequency.ValueInt64())
 
@@ -30,8 +32,27 @@ func buildComputerCheckInSettingsInput(plan ComputerCheckInSettingsResourceModel
 		CreateHooks:                      boolOrCurrent(plan.CreateLoginHook, currentBool(current, func(c *pro.ClientCheckInV3) *bool { return c.CreateHooks })),
 		HookLog:                          boolOrCurrent(plan.LoginHookLog, currentBool(current, func(c *pro.ClientCheckInV3) *bool { return c.HookLog })),
 		HookPolicies:                     boolOrCurrent(plan.LoginHookPolicies, currentBool(current, func(c *pro.ClientCheckInV3) *bool { return c.HookPolicies })),
-		EnableLocalConfigurationProfiles: boolOrCurrent(plan.AllowNetworkStateChangeTriggers, currentBool(current, func(c *pro.ClientCheckInV3) *bool { return c.EnableLocalConfigurationProfiles })),
+		EnableLocalConfigurationProfiles: currentBool(current, func(c *pro.ClientCheckInV3) *bool { return c.EnableLocalConfigurationProfiles }),
 	}
+}
+
+// buildPolicyPropertiesInput returns the policy properties write for
+// allow_network_state_change_triggers, or nil when nothing needs writing: the plan
+// value is unknown or null, or already equals the live value. The read-only
+// policiesRequireNetworkStateChange is echoed back unchanged.
+func buildPolicyPropertiesInput(plan ComputerCheckInSettingsResourceModel, live *pro.PolicyPropertiesV1) *pro.PolicyPropertiesV1 {
+	if plan.AllowNetworkStateChangeTriggers.IsNull() || plan.AllowNetworkStateChangeTriggers.IsUnknown() {
+		return nil
+	}
+	want := plan.AllowNetworkStateChangeTriggers.ValueBool()
+	if live != nil && live.AllowNetworkStateChangeTriggers != nil && *live.AllowNetworkStateChangeTriggers == want {
+		return nil
+	}
+	out := &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: &want}
+	if live != nil {
+		out.PoliciesRequireNetworkStateChange = live.PoliciesRequireNetworkStateChange
+	}
+	return out
 }
 
 // boolOrCurrent emits the plan value when known (declared, or USFU-carried on

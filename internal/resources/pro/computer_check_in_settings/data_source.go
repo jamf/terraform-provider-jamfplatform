@@ -125,7 +125,12 @@ func (d *ComputerCheckInSettingsDataSource) Read(ctx context.Context, req dataso
 		resp.Diagnostics.AddError("Unable to read Jamf Pro Client Check-In settings", helpers.APIErrorDetail(err))
 		return
 	}
-	assignComputerCheckInSettingsDataSourceModel(&data, got)
+	props, err := d.client.GetPolicyPropertiesV1(readCtx)
+	if err != nil {
+		resp.Diagnostics.AddError("Unable to read Jamf Pro policy properties", helpers.APIErrorDetail(err))
+		return
+	}
+	assignComputerCheckInSettingsDataSourceModel(&data, got, props)
 	data.ID = types.StringValue(helpers.SingletonID)
 
 	tflog.Trace(ctx, "read Jamf Pro Client Check-In settings data source")

@@ -28,9 +28,13 @@ func fullResponse() *pro.ClientCheckInV3 {
 	}
 }
 
+func fullProps() *pro.PolicyPropertiesV1 {
+	return &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(true)}
+}
+
 func TestAssignComputerCheckInSettingsResourceModel_AllFields(t *testing.T) {
 	var state ComputerCheckInSettingsResourceModel
-	assignComputerCheckInSettingsResourceModel(&state, fullResponse())
+	assignComputerCheckInSettingsResourceModel(&state, fullResponse(), fullProps())
 
 	if state.CheckInFrequency.ValueInt64() != 30 {
 		t.Errorf("CheckInFrequency = %d, want 30", state.CheckInFrequency.ValueInt64())
@@ -47,7 +51,7 @@ func TestAssignComputerCheckInSettingsResourceModel_AllFields(t *testing.T) {
 		{"create_login_hook", state.CreateLoginHook, true},
 		{"login_hook_log", state.LoginHookLog, false},
 		{"login_hook_policies", state.LoginHookPolicies, true},
-		{"allow_network_state_change_triggers", state.AllowNetworkStateChangeTriggers, false},
+		{"allow_network_state_change_triggers", state.AllowNetworkStateChangeTriggers, true},
 	}
 	for _, c := range checks {
 		if c.got.IsNull() || c.got.IsUnknown() {
@@ -62,7 +66,7 @@ func TestAssignComputerCheckInSettingsResourceModel_AllFields(t *testing.T) {
 
 func TestAssignComputerCheckInSettingsDataSourceModel_AllFields(t *testing.T) {
 	var state ComputerCheckInSettingsDataSourceModel
-	assignComputerCheckInSettingsDataSourceModel(&state, fullResponse())
+	assignComputerCheckInSettingsDataSourceModel(&state, fullResponse(), fullProps())
 
 	if state.CheckInFrequency.ValueInt64() != 30 {
 		t.Errorf("CheckInFrequency = %d, want 30", state.CheckInFrequency.ValueInt64())
@@ -79,7 +83,7 @@ func TestAssignComputerCheckInSettingsDataSourceModel_AllFields(t *testing.T) {
 		{"create_login_hook", state.CreateLoginHook, true},
 		{"login_hook_log", state.LoginHookLog, false},
 		{"login_hook_policies", state.LoginHookPolicies, true},
-		{"allow_network_state_change_triggers", state.AllowNetworkStateChangeTriggers, false},
+		{"allow_network_state_change_triggers", state.AllowNetworkStateChangeTriggers, true},
 	}
 	for _, c := range checks {
 		if c.got.ValueBool() != c.want {
@@ -93,7 +97,7 @@ func TestAssignComputerCheckInSettingsDataSourceModel_AllFields(t *testing.T) {
 // default rather than 0.
 func TestAssign_NilFieldsDefault(t *testing.T) {
 	var state ComputerCheckInSettingsResourceModel
-	assignComputerCheckInSettingsResourceModel(&state, &pro.ClientCheckInV3{})
+	assignComputerCheckInSettingsResourceModel(&state, &pro.ClientCheckInV3{}, nil)
 
 	if state.CheckInFrequency.ValueInt64() != defaultCheckInFrequency {
 		t.Errorf("nil CheckInFrequency = %d, want %d", state.CheckInFrequency.ValueInt64(), defaultCheckInFrequency)
@@ -115,13 +119,13 @@ func TestAssign_NilFieldsDefault(t *testing.T) {
 // TestAssign_DoesNotClobberID verifies the assigners leave state.ID untouched.
 func TestAssign_DoesNotClobberID(t *testing.T) {
 	state := ComputerCheckInSettingsResourceModel{ID: types.StringValue("singleton")}
-	assignComputerCheckInSettingsResourceModel(&state, fullResponse())
+	assignComputerCheckInSettingsResourceModel(&state, fullResponse(), fullProps())
 	if state.ID.ValueString() != "singleton" {
 		t.Errorf("ID clobbered: got %q, want %q", state.ID.ValueString(), "singleton")
 	}
 
 	dsState := ComputerCheckInSettingsDataSourceModel{ID: types.StringValue("singleton")}
-	assignComputerCheckInSettingsDataSourceModel(&dsState, fullResponse())
+	assignComputerCheckInSettingsDataSourceModel(&dsState, fullResponse(), fullProps())
 	if dsState.ID.ValueString() != "singleton" {
 		t.Errorf("ID clobbered on data source: got %q, want %q", dsState.ID.ValueString(), "singleton")
 	}
@@ -131,5 +135,22 @@ func TestAssign_DoesNotClobberID(t *testing.T) {
 func TestSingletonIDConstant(t *testing.T) {
 	if helpers.SingletonID != "singleton" {
 		t.Errorf("helpers.SingletonID drifted: got %q, want %q", helpers.SingletonID, "singleton")
+	}
+}
+
+// TestAssign_NetworkStateTriggersIgnoresCheckInField proves the attribute follows the
+// policy properties object, not enableLocalConfigurationProfiles on the check-in object.
+func TestAssign_NetworkStateTriggersIgnoresCheckInField(t *testing.T) {
+	checkIn := &pro.ClientCheckInV3{EnableLocalConfigurationProfiles: new(false)}
+	var state ComputerCheckInSettingsResourceModel
+	assignComputerCheckInSettingsResourceModel(&state, checkIn, fullProps())
+	if !state.AllowNetworkStateChangeTriggers.ValueBool() {
+		t.Error("allow_network_state_change_triggers = false, want true from policy properties")
+	}
+
+	checkIn.EnableLocalConfigurationProfiles = new(true)
+	assignComputerCheckInSettingsResourceModel(&state, checkIn, &pro.PolicyPropertiesV1{AllowNetworkStateChangeTriggers: new(false)})
+	if state.AllowNetworkStateChangeTriggers.ValueBool() {
+		t.Error("allow_network_state_change_triggers = true, want false from policy properties")
 	}
 }

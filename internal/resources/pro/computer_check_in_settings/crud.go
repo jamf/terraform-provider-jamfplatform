@@ -4,6 +4,16 @@
 // SDK endpoints used:
 //   pro.GetCheckInSettingsV3
 //   pro.UpdateCheckInSettingsV3
+//   pro.GetPolicyPropertiesV1
+//   pro.UpdatePolicyPropertiesV1
+//
+// allow_network_state_change_triggers lives on the policy properties object, not on
+// the Client Check-In object: the admin UI shows it on the Check-in page, but
+// GET /v3/check-in enableLocalConfigurationProfiles read false while the UI box was
+// checked and GET /v1/policy-properties allowNetworkStateChangeTriggers read true
+// (wire-probed 2026-12-08). Client Check-In is a full-replace PUT, so
+// enableLocalConfigurationProfiles, which no attribute models, is round-tripped from
+// a fresh GET on every write.
 //
 // Status: current.
 
@@ -12,9 +22,12 @@ package computer_check_in_settings
 import (
 	"context"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+
+	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
@@ -44,28 +57,14 @@ func (r *ComputerCheckInSettingsResource) Create(ctx context.Context, req resour
 	defer cancel()
 
 	// The Client Check-In settings singleton always exists on the tenant, so
-	// "create" is really adoption. Read the live settings and pass them as the
-	// merge base so a toggle the user did not declare keeps its current value
-	// rather than being reset to false by the full-replace write (wire-probed
-	// full-replace 2026-06-09). On update the merge base is nil — UseStateForUnknown
-	// has already carried omitted toggles into the plan as known prior values.
-	current, err := r.client.GetCheckInSettingsV3(createCtx)
-	if err != nil {
-		resp.Diagnostics.AddError("Error reading existing Jamf Pro Client Check-In settings", helpers.APIErrorDetail(err))
+	// "create" is really adoption: the live settings are the merge base, so a
+	// toggle the user did not declare keeps its current value rather than being
+	// reset to false by the full-replace write (wire-probed full-replace 2026-06-09).
+	got, props, ok := r.writeAndRead(createCtx, plan, &resp.Diagnostics)
+	if !ok {
 		return
 	}
-
-	if _, err := r.client.UpdateCheckInSettingsV3(createCtx, buildComputerCheckInSettingsInput(plan, current)); err != nil {
-		resp.Diagnostics.AddError("Error setting Jamf Pro Client Check-In settings", helpers.APIErrorDetail(err))
-		return
-	}
-
-	got, err := r.client.GetCheckInSettingsV3(createCtx)
-	if err != nil {
-		resp.Diagnostics.AddError("Error reading Jamf Pro Client Check-In settings after write", helpers.APIErrorDetail(err))
-		return
-	}
-	assignComputerCheckInSettingsResourceModel(&plan, got)
+	assignComputerCheckInSettingsResourceModel(&plan, got, props)
 	plan.ID = types.StringValue(helpers.SingletonID)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, computerCheckInSettingsIdentityModel{ID: plan.ID})...)
@@ -111,7 +110,13 @@ func (r *ComputerCheckInSettingsResource) Read(ctx context.Context, req resource
 		return
 	}
 
-	assignComputerCheckInSettingsResourceModel(&state, got)
+	props, err := r.client.GetPolicyPropertiesV1(readCtx)
+	if err != nil {
+		resp.Diagnostics.AddError("Error reading Jamf Pro policy properties", helpers.APIErrorDetail(err))
+		return
+	}
+
+	assignComputerCheckInSettingsResourceModel(&state, got, props)
 	state.ID = types.StringValue(helpers.SingletonID)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, computerCheckInSettingsIdentityModel{ID: state.ID})...)
@@ -142,17 +147,11 @@ func (r *ComputerCheckInSettingsResource) Update(ctx context.Context, req resour
 	updateCtx, cancel := context.WithTimeout(ctx, updateTimeout)
 	defer cancel()
 
-	if _, err := r.client.UpdateCheckInSettingsV3(updateCtx, buildComputerCheckInSettingsInput(plan, nil)); err != nil {
-		resp.Diagnostics.AddError("Error updating Jamf Pro Client Check-In settings", helpers.APIErrorDetail(err))
+	got, props, ok := r.writeAndRead(updateCtx, plan, &resp.Diagnostics)
+	if !ok {
 		return
 	}
-
-	got, err := r.client.GetCheckInSettingsV3(updateCtx)
-	if err != nil {
-		resp.Diagnostics.AddError("Error reading Jamf Pro Client Check-In settings after update", helpers.APIErrorDetail(err))
-		return
-	}
-	assignComputerCheckInSettingsResourceModel(&plan, got)
+	assignComputerCheckInSettingsResourceModel(&plan, got, props)
 	plan.ID = types.StringValue(helpers.SingletonID)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, computerCheckInSettingsIdentityModel{ID: plan.ID})...)
@@ -160,6 +159,52 @@ func (r *ComputerCheckInSettingsResource) Update(ctx context.Context, req resour
 		return
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// writeAndRead writes the plan to both endpoints and returns the settings read back.
+//
+// The Client Check-In endpoint is a full-replace PUT, so the live settings are read
+// first and passed as the merge base: a toggle the plan leaves unknown keeps its
+// current value, and enableLocalConfigurationProfiles, which no attribute models, is
+// written back unchanged. allow_network_state_change_triggers is not a Client
+// Check-In field. The Jamf Pro UI shows it on this page but stores it on the policy
+// properties object (wire-probed 2026-12-08: the UI box checked while check-in
+// enableLocalConfigurationProfiles read false), so it is written there, and only when
+// it differs from the live value.
+func (r *ComputerCheckInSettingsResource) writeAndRead(ctx context.Context, plan ComputerCheckInSettingsResourceModel, diags *diag.Diagnostics) (*pro.ClientCheckInV3, *pro.PolicyPropertiesV1, bool) {
+	current, err := r.client.GetCheckInSettingsV3(ctx)
+	if err != nil {
+		diags.AddError("Error reading existing Jamf Pro Client Check-In settings", helpers.APIErrorDetail(err))
+		return nil, nil, false
+	}
+	liveProps, err := r.client.GetPolicyPropertiesV1(ctx)
+	if err != nil {
+		diags.AddError("Error reading existing Jamf Pro policy properties", helpers.APIErrorDetail(err))
+		return nil, nil, false
+	}
+
+	if _, err := r.client.UpdateCheckInSettingsV3(ctx, buildComputerCheckInSettingsInput(plan, current)); err != nil {
+		diags.AddError("Error setting Jamf Pro Client Check-In settings", helpers.APIErrorDetail(err))
+		return nil, nil, false
+	}
+	if change := buildPolicyPropertiesInput(plan, liveProps); change != nil {
+		if _, err := r.client.UpdatePolicyPropertiesV1(ctx, change); err != nil {
+			diags.AddError("Error setting Jamf Pro policy properties", helpers.APIErrorDetail(err))
+			return nil, nil, false
+		}
+	}
+
+	got, err := r.client.GetCheckInSettingsV3(ctx)
+	if err != nil {
+		diags.AddError("Error reading Jamf Pro Client Check-In settings after write", helpers.APIErrorDetail(err))
+		return nil, nil, false
+	}
+	props, err := r.client.GetPolicyPropertiesV1(ctx)
+	if err != nil {
+		diags.AddError("Error reading Jamf Pro policy properties after write", helpers.APIErrorDetail(err))
+		return nil, nil, false
+	}
+	return got, props, true
 }
 
 // Delete is a no-op on the Jamf Pro API. Singleton objects cannot be deleted — the
