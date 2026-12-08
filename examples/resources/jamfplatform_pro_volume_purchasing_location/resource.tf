@@ -4,7 +4,9 @@
 # downloaded from Apple Business Manager / Apple School Manager are sent to
 # Jamf Pro on writes but never persisted in Terraform state. The file already
 # contains a base64-encoded payload, so use `file()` (not `filebase64()`).
-# Bump `service_token_wo_version` to rotate the stored token on the next apply.
+# Creating the location needs both `service_token` and
+# `service_token_wo_version`. Bump `service_token_wo_version` to rotate the
+# stored token on the next apply, or remove both to keep the current token.
 #
 # Creating the location, and rotating its token, both wait for the Apple-side
 # content sync to finish (`last_sync_time` becomes non-null) before the apply

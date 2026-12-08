@@ -191,13 +191,15 @@ func (r *VolumePurchasingLocationResource) Read(ctx context.Context, req resourc
 
 // Update updates a Jamf Pro Volume Purchasing location.
 //
-// If `service_token_wo_version` changed: PATCH with the new token + metadata,
-// run Reclaim, then poll until Apple's content sync completes (lastSyncTime
+// If serviceTokenRotated (the configuration sets `service_token_wo_version`
+// and it differs from state): PATCH with the new token + metadata, run
+// Reclaim, then poll until Apple's content sync completes (lastSyncTime
 // strictly newer than the prior anchor).
 //
-// Otherwise (metadata-only change): PATCH the metadata without a `serviceToken`
-// field and skip both Reclaim and the sync poll — metadata changes do not
-// trigger an Apple-side resync.
+// Otherwise (metadata-only change, including a configuration that omits both
+// token attributes): PATCH the metadata without a `serviceToken` field and
+// skip both Reclaim and the sync poll — metadata changes do not trigger an
+// Apple-side resync.
 func (r *VolumePurchasingLocationResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan VolumePurchasingLocationResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -229,7 +231,7 @@ func (r *VolumePurchasingLocationResource) Update(ctx context.Context, req resou
 		return
 	}
 
-	tokenRotated := !plan.ServiceTokenWoVersion.Equal(state.ServiceTokenWoVersion)
+	tokenRotated := serviceTokenRotated(plan.ServiceTokenWoVersion, state.ServiceTokenWoVersion)
 
 	if tokenRotated {
 		trimmedToken := strings.TrimSpace(cfg.ServiceToken.ValueString())

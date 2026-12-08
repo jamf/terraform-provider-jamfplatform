@@ -208,10 +208,12 @@ func (r *AutomatedDeviceEnrollmentResource) Read(ctx context.Context, req resour
 }
 
 // Update updates a Jamf Pro Automated Device Enrollment instance. The
-// `server_token` is rotated via `ReplaceDeviceEnrollmentTokenV1` only when the
-// user bumps `server_token_wo_version` (matches the WriteOnly pattern in
-// `jamfplatform_pro_directory_binding`). Metadata is refreshed on every
-// Update via `UpdateDeviceEnrollmentV1`.
+// `server_token` is rotated via `ReplaceDeviceEnrollmentTokenV1` only when
+// serverTokenRotated says so: the configuration sets `server_token_wo_version`
+// and it differs from state (matches the WriteOnly pattern in
+// `jamfplatform_pro_directory_binding`). A configuration omitting both token
+// attributes sends no token. Metadata is refreshed on every Update via
+// `UpdateDeviceEnrollmentV1`.
 func (r *AutomatedDeviceEnrollmentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan AutomatedDeviceEnrollmentResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -243,7 +245,7 @@ func (r *AutomatedDeviceEnrollmentResource) Update(ctx context.Context, req reso
 		return
 	}
 
-	if !plan.ServerTokenWoVersion.Equal(state.ServerTokenWoVersion) {
+	if serverTokenRotated(plan.ServerTokenWoVersion, state.ServerTokenWoVersion) {
 		decoded, decodeDiags := decodeServerToken(cfg.ServerToken.ValueString())
 		resp.Diagnostics.Append(decodeDiags...)
 		if resp.Diagnostics.HasError() {

@@ -20,7 +20,9 @@ import (
 // rotation pair: the base64-encoded `.vpptoken` payload is sent to Jamf Pro on
 // the wire but never persisted in Terraform state; bumping
 // `ServiceTokenWoVersion` triggers an `UpdateVolumePurchasingLocationV1` call
-// that re-submits the current `service_token`.
+// that re-submits the current `service_token`. Both are Optional and paired:
+// a configuration omitting both keeps the stored token, and a create requires
+// them (requireServiceTokenOnCreate).
 //
 // `Content` projects the Apple-returned purchased-content catalog (one row per
 // adam_id) into state so downstream resources (mobile-device-app /

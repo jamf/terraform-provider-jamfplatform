@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
+	"github.com/hashicorp/terraform-plugin-framework-validators/int64validator"
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -42,6 +43,7 @@ var (
 	_ resource.Resource                = &VolumePurchasingLocationResource{}
 	_ resource.ResourceWithImportState = &VolumePurchasingLocationResource{}
 	_ resource.ResourceWithIdentity    = &VolumePurchasingLocationResource{}
+	_ resource.ResourceWithModifyPlan  = &VolumePurchasingLocationResource{}
 )
 
 const (
@@ -91,10 +93,10 @@ func (r *VolumePurchasingLocationResource) Schema(ctx context.Context, req resou
 			"A VPP location binds a Jamf Pro tenant to an Apple Business Manager / Apple " +
 			"School Manager Volume Purchasing account using a `.vpptoken` file (already " +
 			"base64-encoded by Apple, so supply the file contents directly via " +
-			"`file(\"/path/to/vpp.vpptoken\")`). On create the provider registers the " +
-			"location, immediately reclaims licenses to clear any client-context mismatch " +
-			"inherited from a previously shared token, then polls until Apple's content " +
-			"sync populates `last_sync_time` before committing the resource. The default " +
+			"`file(\"/path/to/vpp.vpptoken\")`). On create, and whenever the token is " +
+			"replaced, the provider reclaims the location, which clears any client-context " +
+			"mismatch left by another server that used the same token, then waits until " +
+			"Apple's content sync sets `last_sync_time`. The default " +
 			"create timeout is 30 minutes; raise it with `timeouts { create = \"60m\" }` " +
 			"if your tenant has a large catalog." + resourcePrivileges,
 		Attributes: map[string]schema.Attribute{
@@ -113,29 +115,29 @@ func (r *VolumePurchasingLocationResource) Schema(ctx context.Context, req resou
 				},
 			},
 			"service_token": schema.StringAttribute{
-				MarkdownDescription: "Base64-encoded contents of the `.vpptoken` file downloaded from Apple " +
-					"Business Manager / Apple School Manager. The `.vpptoken` file is already a base64 string " +
-					"on disk, so supply it directly via `file(\"/path/to/vpp.vpptoken\")`. Do not base64-encode " +
-					"it again. `WriteOnly`: the value is sent to Jamf Pro on create and on token-rotating " +
-					"updates, but is **never persisted in Terraform state**. Jamf Pro never returns the token on " +
-					"reads, so the only signal Terraform can use to rotate the stored token is the companion " +
-					"`service_token_wo_version` integer. The provider trims surrounding whitespace from the " +
-					"supplied string before sending (Apple's downloaded `.vpptoken` files often carry a " +
-					"trailing newline that Jamf Pro rejects).",
-				Required:  true,
+				MarkdownDescription: "Contents of the `.vpptoken` file downloaded from Apple Business Manager or " +
+					"Apple School Manager. The file is already base64-encoded, so pass it with " +
+					"`file(\"/path/to/vpp.vpptoken\")` and do not encode it again. Required to create the " +
+					"location and to replace its token. Set it together with `service_token_wo_version`, " +
+					"and omit both to keep the stored token, including after an import. Terraform does not " +
+					"keep the token in state, and Jamf Pro never returns it.",
+				Optional:  true,
 				Sensitive: true,
 				WriteOnly: true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
+					stringvalidator.AlsoRequires(path.MatchRoot("service_token_wo_version")),
 				},
 			},
 			"service_token_wo_version": schema.Int64Attribute{
-				MarkdownDescription: "Rotation trigger for the `WriteOnly` `service_token`. Bump this integer " +
-					"(any change) to force an update that re-sends the current `service_token` to Jamf Pro. " +
-					"Initial create should set `service_token_wo_version = 1`. Required because " +
-					"`service_token` is itself Required: keeping the companion Required keeps the rotation " +
-					"signal explicit in config.",
-				Required: true,
+				MarkdownDescription: "Rotation trigger for `service_token`. Set it with the token, for example to " +
+					"`1`, and change it to send a new token. On each change the provider sends the token, " +
+					"reclaims the location and waits for Apple's next content sync, as on create. Omit both " +
+					"to keep the stored token.",
+				Optional: true,
+				Validators: []validator.Int64{
+					int64validator.AlsoRequires(path.MatchRoot("service_token")),
+				},
 			},
 			"automatically_populate_purchased_content": schema.BoolAttribute{
 				MarkdownDescription: "Whether Jamf Pro should automatically populate purchased content from " +
@@ -253,10 +255,10 @@ func (r *VolumePurchasingLocationResource) Schema(ctx context.Context, req resou
 				Computed: true,
 			},
 			"client_context_mismatch": schema.BoolAttribute{
-				MarkdownDescription: "Whether Jamf Pro detected a client-context mismatch for this location. " +
-					"Should be `false` after a successful create, because the provider reclaims licenses " +
-					"immediately after registering the location to clear residual mismatches inherited from a " +
-					"previously shared service token. Returned by Jamf Pro; not user-settable. Jamf Pro " +
+				MarkdownDescription: "Whether Jamf Pro detected a client-context mismatch for this location, " +
+					"which happens when another server used the same service token. Should be `false` after a " +
+					"successful create or token replacement, because the provider reclaims the location at both " +
+					"points. Returned by Jamf Pro; not user-settable. Jamf Pro " +
 					"recomputes this value on every read so the attribute is shown as `(known after apply)` " +
 					"on update.",
 				Computed: true,
@@ -330,6 +332,13 @@ func (r *VolumePurchasingLocationResource) Configure(ctx context.Context, req re
 		return
 	}
 	r.client = client
+}
+
+// ModifyPlan refuses a create that supplies no service token. The rule needs
+// prior state, which config validation cannot see, so it lives here rather
+// than in a validator. No-op on update and destroy.
+func (r *VolumePurchasingLocationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	requireServiceTokenOnCreate(ctx, req, resp)
 }
 
 // ImportState handles import by the Jamf Pro VPP location ID.
