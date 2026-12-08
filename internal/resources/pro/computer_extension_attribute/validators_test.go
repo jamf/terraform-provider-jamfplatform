@@ -103,6 +103,9 @@ func TestInputTypeValidator_Computer(t *testing.T) {
 		// FORBIDDEN violations.
 		{"text with script", map[string]tftypes.Value{"input_type": str("TEXT"), "script": str("x")}, true},
 		{"text with popup", map[string]tftypes.Value{"input_type": str("TEXT"), "popup_menu_choices": popup("a")}, true},
+		{"text with empty popup", map[string]tftypes.Value{"input_type": str("TEXT"), "popup_menu_choices": popup()}, true},
+		{"script with empty popup", map[string]tftypes.Value{"input_type": str("SCRIPT"), "script": str("x"), "popup_menu_choices": popup()}, true},
+		{"popup with empty popup ok", map[string]tftypes.Value{"input_type": str("POPUP"), "popup_menu_choices": popup()}, false},
 		{"text with dsa", map[string]tftypes.Value{"input_type": str("TEXT"), "directory_service_attribute": str("mail")}, true},
 		{"popup with script", map[string]tftypes.Value{"input_type": str("POPUP"), "popup_menu_choices": popup("a"), "script": str("x")}, true},
 		{"script with popup", map[string]tftypes.Value{"input_type": str("SCRIPT"), "script": str("x"), "popup_menu_choices": popup("a")}, true},

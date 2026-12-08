@@ -62,8 +62,8 @@ import (
 // no state at all, so every block is nil and nothing else can populate them.
 //
 // A response carrying no syncConfig is refused rather than absorbed. The two
-// attributes it feeds are Optional+Computed with schema defaults, so the plan always
-// holds a known value for them; committing nulls would trip the framework's
+// attributes it feeds are Optional+Computed and always planned with a known value
+// (the create value, the stored value or the configured one); committing nulls would trip the framework's
 // consistency check with a message naming no cause, where this names one. The data
 // source has no such contract and tolerates the nulls.
 func assignUEMConnectResourceModel(state *UEMConnectResourceModel, config *securitycloud.ConnectorConfig, isImport bool) diag.Diagnostics {
@@ -110,8 +110,8 @@ func assignUEMConnectResourceModel(state *UEMConnectResourceModel, config *secur
 		diags.AddError(
 			"Jamf Security Cloud reported no sync configuration",
 			"The integration was read successfully but carried no syncConfig, which is where the auto-delete "+
-				"behavior and the disable-on-auth-error setting live. Both attributes carry a schema default, so "+
-				"the plan holds a value there is now nothing to satisfy. Re-run to refresh; if it persists, "+
+				"behavior and the disable-on-auth-error setting live. The plan holds a value for both "+
+				"attributes, and this read gives nothing to match it. Re-run to refresh; if it persists, "+
 				"please report it.",
 		)
 		return diags
@@ -144,8 +144,8 @@ func assignUEMConnectResourceModel(state *UEMConnectResourceModel, config *secur
 //
 // A nil syncConfig yields nulls here and is left to the caller to judge: the data
 // source's equivalents are plain Computed, so nulls are a truthful reading, while
-// the resource's carry schema defaults and therefore have a planned value to
-// satisfy — see assignUEMConnectResourceModel.
+// the resource's always have a planned value to satisfy — see
+// assignUEMConnectResourceModel.
 func syncConfigToState(cfg *securitycloud.SyncConfig) (behaviour types.String, disableOnAuthError types.Bool, diags diag.Diagnostics) {
 	if cfg == nil {
 		return types.StringNull(), types.BoolNull(), diags

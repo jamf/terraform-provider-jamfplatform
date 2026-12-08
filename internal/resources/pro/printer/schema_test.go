@@ -9,7 +9,10 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/list"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 func TestPrinterResource_Metadata(t *testing.T) {
@@ -74,14 +77,19 @@ func TestPrinterResource_Schema(t *testing.T) {
 		t.Errorf("ppd_contents must be Optional+Computed (needs Computed so trimmedStringType semantic equality can normalise server-side whitespace strip), got optional=%v computed=%v", pc.IsOptional(), pc.IsComputed())
 	}
 
-	// use_generic and make_default both have Default(...) so they must be
-	// Optional+Computed.
-	for _, name := range []string{"use_generic", "make_default", "shared"} {
-		a := s.Attributes[name]
-		if !a.IsOptional() || !a.IsComputed() {
-			t.Errorf("%q must be Optional+Computed, got optional=%v computed=%v", name, a.IsOptional(), a.IsComputed())
-		}
-	}
+}
+
+// TestPrinterFlagsOmittedKeepStoredValue pins the omit-keeps contract (the
+// issue #610 class) on make_default, use_generic and shared. A new printer that
+// omits them gets what the removed schema Default sent; an update or an import
+// that omits them keeps the stored value, so importing a custom-PPD printer no
+// longer plans a switch to the generic PPD.
+func TestPrinterFlagsOmittedKeepStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewPrinterResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	omitkeeps.BoolCreates(t, resp.Schema, path.Root("make_default"), true, false)
+	omitkeeps.BoolCreates(t, resp.Schema, path.Root("use_generic"), false, true)
+	omitkeeps.BoolCreates(t, resp.Schema, path.Root("shared"), true, false)
 }
 
 func TestPrinterResource_ConfigValidators(t *testing.T) {

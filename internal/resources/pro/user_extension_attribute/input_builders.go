@@ -17,6 +17,14 @@ import (
 // `popup_menu_choices` is folded back into the nested `<input_type>` element.
 // ID is omitted on write — Create POSTs to id="0" and Update derives the ID from
 // state.
+//
+// Jamf Pro replaces `<input_type>` as a whole subtree, so the choices are sent on
+// every write that has them, and only while input_type is Pop-up Menu
+// (STYLE_GUIDE §Discriminator-gated field clearing). popupChoicesPlanModifier
+// carries the stored choices into a plan that omits them, so they are sent back
+// and kept (issue #597); a configured `[]` sends an empty `<popup_choices>`,
+// which clears them. On any other input type they are never sent, so a change
+// away from Pop-up Menu clears them even when the plan still holds them.
 func buildUserExtensionAttributeInput(ctx context.Context, plan UserExtensionAttributeResourceModel) (*proclassic.UserExtensionAttribute, diag.Diagnostics) {
 	var diags diag.Diagnostics
 
@@ -24,7 +32,7 @@ func buildUserExtensionAttributeInput(ctx context.Context, plan UserExtensionAtt
 		Type: helpers.OptionalStringPointer(plan.InputType),
 	}
 
-	if !plan.PopupMenuChoices.IsNull() && !plan.PopupMenuChoices.IsUnknown() {
+	if plan.InputType.ValueString() == inputTypePopupMenu && helpers.IsConfiguredValue(plan.PopupMenuChoices) {
 		choices := []string{}
 		diags.Append(plan.PopupMenuChoices.ElementsAs(ctx, &choices, false)...)
 		if diags.HasError() {

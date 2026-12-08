@@ -30,6 +30,11 @@ import (
 //	manage_existing_data                             → only valid when input_type = SCRIPT
 //	                                                   AND enabled = false
 //
+// A configured empty popup_menu_choices counts as set: the state builder reads
+// choices back as null for every input type but POPUP, so a [] beside TEXT
+// planned [] and applied null ("Provider produced inconsistent result after
+// apply").
+//
 // Off-the-shelf validators (ConflictsWith / AlsoRequires) fire regardless of the
 // discriminator value, which is the wrong shape — the constraint is value-specific.
 // Hence a custom resource.ConfigValidator (mirrors directory_binding's
@@ -61,7 +66,7 @@ func (inputTypeConfigValidator) ValidateResource(ctx context.Context, req resour
 	inputType := data.InputType.ValueString()
 
 	scriptSet := isStringSet(data.Script)
-	popupSet := !data.PopupMenuChoices.IsNull() && !data.PopupMenuChoices.IsUnknown() && len(data.PopupMenuChoices.Elements()) > 0
+	popupSet := !data.PopupMenuChoices.IsNull() && !data.PopupMenuChoices.IsUnknown()
 	dsaSet := isStringSet(data.DirectoryServiceAttribute)
 
 	switch inputType {

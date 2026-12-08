@@ -40,6 +40,7 @@ Testing conventions are in [TESTING.md](TESTING.md); the contribution workflow i
   - [Plaintext secrets — `WriteOnly` with `_wo_version` rotation companion](contributing/schema-design.md#plaintext-secrets--writeonly-with-_wo_version-rotation-companion)
   - [Server-minted secrets — `Computed + Sensitive` with a rotation trigger](contributing/schema-design.md#server-minted-secrets--computed--sensitive-with-a-rotation-trigger)
   - [Server-derived computed fields & `Optional+Computed` attributes](contributing/schema-design.md#server-derived-computed-fields--optionalcomputed-attributes)
+  - [No schema `Default` on a user-settable attribute of an importable resource](contributing/schema-design.md#no-schema-default-on-a-user-settable-attribute-of-an-importable-resource)
   - [`SingleNestedAttribute` blocks: Optional-only when the model uses typed-pointer](contributing/schema-design.md#singlenestedattribute-blocks-optional-only-when-the-model-uses-typed-pointer)
   - [Asymmetric server normalisation on `type`-style discriminator fields](contributing/schema-design.md#asymmetric-server-normalisation-on-type-style-discriminator-fields)
   - [Cross-field validation](contributing/schema-design.md#cross-field-validation)

@@ -25,6 +25,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/querycheck"
 	"github.com/hashicorp/terraform-plugin-testing/querycheck/queryfilter"
 	"github.com/hashicorp/terraform-plugin-testing/terraform"
@@ -115,6 +116,12 @@ func ceaPopup(name string) string {
 // inventory-settings Delete is state-only (singleton); the LDAP server is removed
 // on teardown.
 func ceaDSAM(name string, e testhelpers.OktaLdapEnv) string {
+	return ceaDSAMWith(name, e, "allow_multiple_values = true")
+}
+
+// ceaDSAMWith is ceaDSAM with allowLine in place of the allow_multiple_values
+// line; "" leaves the attribute out.
+func ceaDSAMWith(name string, e testhelpers.OktaLdapEnv, allowLine string) string {
 	return testhelpers.LdapServerFixture("tf-acc-cea-dsam", e) + fmt.Sprintf(`
 		resource "jamfplatform_pro_computer_inventory_collection_settings" "ea_fixture" {
 			depends_on                                       = [%[1]s]
@@ -128,9 +135,67 @@ func ceaDSAM(name string, e testhelpers.OktaLdapEnv) string {
 			input_type                  = "DIRECTORY_SERVICE_ATTRIBUTE_MAPPING"
 			inventory_display           = "USER_AND_LOCATION"
 			directory_service_attribute = "mail"
-			allow_multiple_values       = true
+			%[3]s
 		}
-	`, testhelpers.LdapFixtureResourceAddr, name)
+	`, testhelpers.LdapFixtureResourceAddr, name, allowLine)
+}
+
+// TestAccResource_ProComputerExtensionAttribute_AllowMultipleValuesKeptWhenOmitted
+// proves the issue #610 fix where it hurt most. allow_multiple_values forces a
+// replacement when it changes, and its removed schema Default planned false for any
+// configuration that left it out, so importing a directory-service attribute stored
+// with true planned a destroy and recreate. An attribute created with true must now
+// keep it when the configuration stops declaring it (empty plan, still true in Jamf
+// Pro), and an import whose configuration leaves it out must plan no change at all,
+// which the import step asserts by default.
+func TestAccResource_ProComputerExtensionAttribute_AllowMultipleValuesKeptWhenOmitted(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	e := testhelpers.RequireOktaLdapEnv(t)
+	name := "tf-acc-cea-allowmulti-" + testhelpers.RunSuffix()
+	omitted := ceaDSAMWith(name, e, "")
+	c := pro.New(testhelpers.NewAcceptanceClient(t))
+	liveAllowMultiple := testhelpers.CheckLiveObject(ceaResource,
+		func(ctx context.Context, id string) (*pro.ComputerExtensionAttributes, error) {
+			return c.GetComputerExtensionAttributeV1(ctx, id)
+		},
+		func(ea *pro.ComputerExtensionAttributes) error {
+			return testhelpers.RequireEqual("allow_multiple_values", true, testhelpers.Deref(ea.LdapExtensionAttributeAllowed))
+		})
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckCEADestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: ceaDSAM(name, e),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(ceaResource, "allow_multiple_values", "true"),
+					liveAllowMultiple,
+				),
+			},
+			{
+				Config: omitted,
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(ceaResource, "allow_multiple_values", "true"),
+					liveAllowMultiple,
+				),
+			},
+			{
+				Config:          omitted,
+				ResourceName:    ceaResource,
+				ImportState:     true,
+				ImportStateKind: resource.ImportBlockWithID,
+				ImportPlanChecks: resource.ImportPlanChecks{
+					PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectKnownValue(ceaResource, tfjsonpath.New("allow_multiple_values"), knownvalue.Bool(true)),
+					},
+				},
+			},
+		},
+	})
 }
 
 func TestAccResource_ProComputerExtensionAttribute_Lifecycle(t *testing.T) {

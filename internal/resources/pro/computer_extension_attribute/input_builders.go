@@ -84,8 +84,10 @@ func buildComputerExtensionAttributeInput(ctx context.Context, plan ComputerExte
 //	                                no-op, when the EA is already disabled.
 //
 // So it is sent on every update that lands enabled = false — which covers the
-// transition without needing prior state — and never otherwise. enabled is
-// Computed with a true default, so a null/unknown plan value means "enabled".
+// transition without needing prior state — and never otherwise. An omitted
+// enabled plans true on create and the stored value on update
+// (planmodifiers.CreateOnlyDefaultBool), so a null/unknown plan value is
+// treated as "enabled".
 func manageExistingDataFor(enabled types.Bool, manageExistingData types.String, isCreate bool) *string {
 	if isCreate {
 		return nil

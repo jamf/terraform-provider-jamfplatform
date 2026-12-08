@@ -13,6 +13,13 @@ import (
 // inputTypeConfigValidator enforces that popup_menu_choices is only supplied when
 // input_type = "Pop-up Menu". The Classic API does not enforce this server-side
 // (it is permissive), so the check is purely client-side to keep configs honest.
+//
+// A configured empty list counts as supplied. The input builder sends choices only
+// for a Pop-up Menu attribute and the state builder reads them back as null for
+// any other input type, so `popup_menu_choices = []` beside a Text Field planned
+// [] and applied null, which failed with "Provider produced inconsistent result
+// after apply". An unknown value defers (STYLE_GUIDE §Config-time validators MUST
+// defer on unknown values); the check is forbidden-when, so deferring is safe.
 type inputTypeConfigValidator struct{}
 
 // Description returns a plain-text description of the validator.
@@ -37,7 +44,7 @@ func (inputTypeConfigValidator) ValidateResource(ctx context.Context, req resour
 		return
 	}
 
-	popupSet := !data.PopupMenuChoices.IsNull() && !data.PopupMenuChoices.IsUnknown() && len(data.PopupMenuChoices.Elements()) > 0
+	popupSet := !data.PopupMenuChoices.IsNull() && !data.PopupMenuChoices.IsUnknown()
 	if popupSet && data.InputType.ValueString() != inputTypePopupMenu {
 		resp.Diagnostics.AddAttributeError(path.Root("popup_menu_choices"),
 			"popup_menu_choices is not valid for this input_type",

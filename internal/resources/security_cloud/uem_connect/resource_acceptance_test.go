@@ -111,6 +111,27 @@ func oauthCredentialsOrSkip(t *testing.T) (serverURL, clientID, clientSecret str
 	return serverURL, clientID, clientSecret
 }
 
+// checkServerKeepsDroppedScalars reads the integration out of band and asserts Jamf
+// Security Cloud still holds the two sync settings the lifecycle test set in step 3
+// and stopped declaring in step 4, so the full-replacement write sent the stored
+// values rather than the create values.
+func checkServerKeepsDroppedScalars(t *testing.T) resource.TestCheckFunc {
+	return func(state *terraform.State) error {
+		rs, ok := state.RootModule().Resources[resourceName]
+		if !ok {
+			return fmt.Errorf("%s not in state", resourceName)
+		}
+		got, err := securityCloudClient(t).GetUemConnectorV1(context.Background(), rs.Primary.ID)
+		if err != nil {
+			return fmt.Errorf("reading the integration back: %w", err)
+		}
+		if err := testhelpers.RequireEqual("refreshRateMinutes", int64(720), got.RefreshRateMinutes); err != nil {
+			return err
+		}
+		return testhelpers.RequireEqual("deviceRiskTagging", true, got.DeviceRiskTagging)
+	}
+}
+
 // checkServerDataFieldMappingsAreDefault reads the integration out of band and
 // asserts Jamf Security Cloud has the device field mappings back at its defaults.
 //
@@ -197,7 +218,10 @@ func checkIntegrationDestroyed(t *testing.T) resource.TestCheckFunc {
 // being that the settings write is a full replacement, so a step that changed one
 // field would pass while silently resetting the rest. Step 4 removes one group
 // mapping and keeps the other, since a nested collection needs both an add and a
-// remove exercised. Step 5 empties the list, which is how mappings are cleared and
+// remove exercised. It also stops declaring the sync settings step 3 changed, and
+// they keep step 3's values in state and on the tenant: the write still sends every
+// setting, but an omitted one now carries its stored value instead of the schema
+// Default that reset it (issue #610). Step 5 empties the list, which is how mappings are cleared and
 // is not the same as omitting it. Step 6 imports.
 // Two things this test asserts belong to issue #379. uem_server_url must NOT be
 // recorded on this form: it conflicts with platform_tenant, so an address in
@@ -359,13 +383,9 @@ func TestAccResource_SecurityCloudUEMConnect_PlatformTenant(t *testing.T) {
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "group_membership_mapping.mappings.#", "1"),
 					resource.TestCheckResourceAttr(resourceName, "group_membership_mapping.mappings.0.uem_group_id", "mobile_20"),
-					// Dropping the managed scalars returns them to their defaults,
-					// which is the full-replacement behaviour made visible: the
-					// resource sends the complete state every time, so an attribute
-					// the config stops mentioning reverts rather than lingering at
-					// step 2's value.
-					resource.TestCheckResourceAttr(resourceName, "sync_refresh_interval_minutes", "1440"),
-					resource.TestCheckResourceAttr(resourceName, "device_risk_uem_signaling_enabled", "false"),
+					resource.TestCheckResourceAttr(resourceName, "sync_refresh_interval_minutes", "720"),
+					resource.TestCheckResourceAttr(resourceName, "device_risk_uem_signaling_enabled", "true"),
+					checkServerKeepsDroppedScalars(t),
 					// Dropping the whole user_data_field_mapping block removes it from
 					// state, because the block is Optional-only: an unmanaged block
 					// is null rather than a mirror of whatever the tenant holds.

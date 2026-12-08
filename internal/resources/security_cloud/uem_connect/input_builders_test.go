@@ -12,7 +12,7 @@ import (
 )
 
 // planWithDefaults returns a resource model as the framework would hand it over
-// after applying the schema defaults, which is what Create and Update actually see.
+// after planning the create values, which is what Create actually sees.
 func planWithDefaults() UEMConnectResourceModel {
 	return UEMConnectResourceModel{
 		UEMVendor:                     types.StringValue(vendorJamfPro),

@@ -76,7 +76,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
@@ -86,6 +85,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/securitycloud"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
@@ -217,13 +217,16 @@ func (r *GatewayResource) Schema(ctx context.Context, _ resource.SchemaRequest, 
 			},
 			"enabled": schema.BoolAttribute{
 				MarkdownDescription: "Whether the deployment is active. A disabled gateway reports its status as " +
-					"`DISABLED` and carries no traffic. Defaults to `true`. Disabling a gateway reports " +
+					"`DISABLED` and carries no traffic. A new gateway gets `true` when this is omitted. Omit to " +
+					"leave the current value untouched. Disabling a gateway reports " +
 					"`PENDING` for a few seconds before it settles, so an apply that disables one waits for " +
 					"`DISABLED` in the same way an apply that enables one waits for `UP`. Either way the " +
 					"status recorded is the settled one, not the transient.",
 				Optional: true,
 				Computed: true,
-				Default:  booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(true),
+				},
 			},
 			"tenant_ids": schema.SetAttribute{
 				MarkdownDescription: "IDs of the Jamf Security Cloud tenants granted access to this gateway. " +

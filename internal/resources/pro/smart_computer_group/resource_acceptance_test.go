@@ -289,7 +289,8 @@ func TestAccResource_ProSmartComputerGroup_ImportWithCriteria(t *testing.T) {
 // TestAccResource_ProSmartComputerGroup_Site covers the one thing this resource
 // adds over jamfplatform_device_group. The site is stood up as an in-config
 // fixture so the apply orders it first, and the group is then moved off the site
-// to prove the write survives both directions.
+// with an explicit "-1" to prove the write survives both directions. Omitting
+// site_id keeps the stored site (#610), so it cannot be what moves the group.
 func TestAccResource_ProSmartComputerGroup_Site(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -321,7 +322,8 @@ func TestAccResource_ProSmartComputerGroup_Site(t *testing.T) {
 		}
 
 		resource "jamfplatform_pro_smart_computer_group" "test" {
-			name = %q
+			name    = %q
+			site_id = "-1"
 
 			criteria = [
 				{

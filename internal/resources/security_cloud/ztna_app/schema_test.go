@@ -12,8 +12,11 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	dsschema "github.com/hashicorp/terraform-plugin-framework/datasource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/list"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	rschema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 func TestZtnaAppResource_Metadata(t *testing.T) {
@@ -145,9 +148,9 @@ func TestZtnaAppResource_RoutingBlocksShareShape(t *testing.T) {
 //
 // The cards are Optional-only so an omitted card leaves Jamf's setting alone, which
 // the read path implements by filling only what state already declares. The leaves
-// are Optional+Computed with defaults because a card maps to a whole wire object of
-// non-pointer members — a declared card must send every value, so no leaf may be
-// unknown at plan time.
+// are Optional+Computed, planned with Jamf's own value for a new card, because a
+// card maps to a whole wire object of non-pointer members — a declared card must
+// send every value, so no leaf may be unknown at plan time.
 func TestZtnaAppResource_SecurityCardsAreOptionalWithDefaultedLeaves(t *testing.T) {
 	s := resourceSchema(t)
 	security, ok := s.Attributes["security"].(rschema.SingleNestedAttribute)
@@ -186,6 +189,29 @@ func TestZtnaAppResource_SecurityCardsAreOptionalWithDefaultedLeaves(t *testing.
 			}
 		}
 	}
+}
+
+// TestZtnaAppResource_SecurityCardLeavesKeepStoredValueWhenOmitted pins the
+// omit-keeps contract (the issue #610 class) on the card leaves. A card that is new
+// in the plan, on a new application or added to an existing one, gets Jamf's own
+// value for each leaf it omits, what the removed schema Default sent. A card already
+// in state keeps the stored value of a leaf the configuration stops declaring.
+func TestZtnaAppResource_SecurityCardLeavesKeepStoredValueWhenOmitted(t *testing.T) {
+	s := resourceSchema(t)
+	security := path.Root("security")
+	defaultLevel := labelFor(defaultDenyAtRiskLevelWireValue, riskLevelLabels)
+	var otherLevel string
+	for _, v := range riskLevelValues() {
+		if v != defaultLevel {
+			otherLevel = v
+			break
+		}
+	}
+	for _, card := range []string{"managed_device", "device_risk", "jamf_trust"} {
+		omitkeeps.BoolCreates(t, s, security.AtName(card).AtName("enabled"), !defaultSecurityEnabled, defaultSecurityEnabled)
+		omitkeeps.BoolCreates(t, s, security.AtName(card).AtName("device_push_notifications"), !defaultDevicePushNotifications, defaultDevicePushNotifications)
+	}
+	omitkeeps.StringCreates(t, s, security.AtName("device_risk").AtName("deny_at_risk_level"), otherLevel, defaultLevel)
 }
 
 // TestZtnaAppResource_DescriptionsAreUIAligned pins STYLE_GUIDE §"User-facing

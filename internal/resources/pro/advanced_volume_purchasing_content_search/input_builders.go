@@ -37,16 +37,27 @@ func buildAdvancedVolumePurchasingContentSearchInput(ctx context.Context, plan A
 		return nil, diags
 	}
 	criteriaSlice := criteria.BuildSmartSearchCriteria(criteriaModels)
-	siteID := plan.SiteID.ValueString()
 
 	search := &pro.AdvancedUserContentSearch{
 		Name:          plan.Name.ValueString(),
-		SiteID:        &siteID,
+		SiteID:        siteIDForWrite(plan.SiteID),
 		Criteria:      &criteriaSlice,
 		DisplayFields: &displayFields,
 	}
 
 	return search, diags
+}
+
+// siteIDForWrite returns the site id every write sends. site_id is
+// Optional+Computed with UseStateForUnknown, so on update an omitted site_id
+// already carries the stored value; only a create that omits it reaches here
+// Unknown, and it sends noSiteID, the value Jamf Pro would store anyway.
+func siteIDForWrite(planned types.String) *string {
+	out := noSiteID
+	if helpers.IsConfiguredValue(planned) {
+		out = planned.ValueString()
+	}
+	return &out
 }
 
 // buildDisplayFields converts the plan display_fields set into the SDK string

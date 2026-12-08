@@ -9,8 +9,11 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/list"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/testhelpers/omitkeeps"
 )
 
 // TestCloudIdentityProviderResource_Metadata verifies the resource type name is
@@ -246,4 +249,31 @@ func TestCloudIdentityProviderListResource_Schema(t *testing.T) {
 	if _, ok := resp.Schema.Attributes["filter"]; !ok {
 		t.Errorf("list resource schema missing 'filter' attribute")
 	}
+}
+
+// TestConnectionSettingsOmittedKeepStoredValue pins the omit-keeps contract (the
+// issue #610 class) on the Google server and Entra ID connection settings. A
+// new Cloud Identity Provider that omits one gets what the removed schema
+// Default sent; an update or an import that omits it keeps the stored value.
+func TestConnectionSettingsOmittedKeepStoredValue(t *testing.T) {
+	var resp resource.SchemaResponse
+	NewCloudIdentityProviderResource().Schema(context.Background(), resource.SchemaRequest{}, &resp)
+	s := resp.Schema
+	server := path.Root("google").AtName("server")
+	entra := path.Root("entra_id")
+
+	omitkeeps.StringCreates(t, s, server.AtName("server_url"), "ldap.example.com", "ldap.google.com")
+	omitkeeps.Int64Creates(t, s, server.AtName("port"), 3269, 636)
+	omitkeeps.Int64Creates(t, s, server.AtName("connection_timeout"), 45, 15)
+	omitkeeps.Int64Creates(t, s, server.AtName("search_timeout"), 120, 60)
+	omitkeeps.BoolCreates(t, s, server.AtName("use_wildcards"), false, true)
+	omitkeeps.BoolCreates(t, s, server.AtName("enabled"), false, true)
+	omitkeeps.BoolCreates(t, s, server.AtName("membership_calculation_optimization_enabled"), true, false)
+
+	omitkeeps.Int64Creates(t, s, entra.AtName("search_timeout"), 90, 30)
+	omitkeeps.BoolCreates(t, s, entra.AtName("enabled"), false, true)
+	omitkeeps.BoolCreates(t, s, entra.AtName("membership_calculation_optimization_enabled"), true, false)
+	omitkeeps.BoolCreates(t, s, entra.AtName("transitive_membership_enabled"), true, false)
+	omitkeeps.StringCreates(t, s, entra.AtName("transitive_membership_user_field"), "mail", "userPrincipalName")
+	omitkeeps.BoolCreates(t, s, entra.AtName("transitive_directory_membership_enabled"), true, false)
 }

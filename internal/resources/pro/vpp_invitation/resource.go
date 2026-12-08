@@ -38,7 +38,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -122,11 +122,11 @@ func (r *VPPInvitationResource) Schema(ctx context.Context, req resource.SchemaR
 				Validators:          []validator.String{stringvalidator.OneOf(distributionMethods...)},
 			},
 			"auto_register_managed_users": schema.BoolAttribute{
-				MarkdownDescription: "Automatically register users who have Managed Apple IDs with volume purchasing. Defaults to `true`.\n\n" +
+				MarkdownDescription: "Automatically register users who have Managed Apple IDs with volume purchasing. Omit to leave the current value untouched; set `true`/`false` to change it. A new invitation that omits it gets `true` on a location with automatic registration enabled.\n\n" +
 					"Requires the referenced VPP location to have automatic registration enabled (`auto_register_managed_users = true` on `jamfplatform_pro_volume_purchasing_location`); otherwise Jamf Pro rejects `true` with \"not enabled on Vpp Location\". Set to `false` for locations without it.",
-				Optional: true,
-				Computed: true,
-				Default:  booldefault.StaticBool(true),
+				Optional:      true,
+				Computed:      true,
+				PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()},
 			},
 			"sender_name": schema.StringAttribute{
 				MarkdownDescription: "Sender display name for the invitation email. Required (and only used) when `distribution_method` is `Send emails`.",

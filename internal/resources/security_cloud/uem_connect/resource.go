@@ -117,17 +117,15 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/securitycloud"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
@@ -142,10 +140,22 @@ import (
 //
 // The interval's accepted set is not restated here; it comes from the SDK's
 // generated SyncSettingsRefreshRateMinutesValues.
+//
+// These and the literal create values of the other sync settings reach a new
+// integration through planmodifiers.CreateOnlyDefault*, not a schema Default:
+// the settings write is a full replacement, and a Default would plan its value
+// on every update that omits the attribute, so the first apply after an import
+// would reset each setting the configuration leaves out (issue #610).
 const (
 	defaultSyncRefreshIntervalMinutes = 1440
 	defaultUEMAutoDeleteBehaviour     = "remove_deleted_or_retired"
 )
+
+// createOnlyNote is the description sentence for a sync setting a new
+// integration gets a fixed value for.
+func createOnlyNote(value string) string {
+	return "A new integration gets `" + value + "` when this is omitted. Omit to leave the current value untouched."
+}
 
 // jamfProGroupIDPattern is the form Jamf Security Cloud requires of a Jamf Pro
 // group identifier. Checked at plan time because the server's refusal names no
@@ -351,26 +361,33 @@ func (r *UEMConnectResource) Schema(ctx context.Context, _ resource.SchemaReques
 			},
 			"enabled": schema.BoolAttribute{
 				MarkdownDescription: "Whether the integration syncs. Disabling it stops scheduled and manual syncs " +
-					"without removing the integration or the devices already synced.",
+					"without removing the integration or the devices already synced. " + createOnlyNote("true"),
 				Optional: true,
 				Computed: true,
-				Default:  booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(true),
+				},
 			},
 			"scheduled_sync_enabled": schema.BoolAttribute{
 				MarkdownDescription: "Whether Jamf Security Cloud syncs on the schedule set by " +
-					"`sync_refresh_interval_minutes`. With this off, only a manually triggered sync runs.",
+					"`sync_refresh_interval_minutes`. With this off, only a manually triggered sync runs. " +
+					createOnlyNote("true"),
 				Optional: true,
 				Computed: true,
-				Default:  booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(true),
+				},
 			},
 			"sync_refresh_interval_minutes": schema.Int64Attribute{
 				MarkdownDescription: "**\"Sync refresh interval\"** in the Jamf Security Cloud admin UI, in " +
 					"minutes. Jamf Security Cloud accepts only the intervals its admin UI offers and rejects " +
-					"anything else, so the accepted values are 60, 120, 240, 480, 720 and 1440. Defaults to 1440 " +
-					"(24 hours).",
+					"anything else, so the accepted values are 60, 120, 240, 480, 720 and 1440. A new integration " +
+					"gets `1440` (24 hours) when this is omitted. Omit to leave the current value untouched.",
 				Optional: true,
 				Computed: true,
-				Default:  int64default.StaticInt64(defaultSyncRefreshIntervalMinutes),
+				PlanModifiers: []planmodifier.Int64{
+					planmodifiers.CreateOnlyDefaultInt64(defaultSyncRefreshIntervalMinutes),
+				},
 				Validators: []validator.Int64{
 					int64validator.OneOf(securitycloud.SyncSettingsRefreshRateMinutesValues()...),
 				},
@@ -380,10 +397,13 @@ func (r *UEMConnectResource) Schema(ctx context.Context, _ resource.SchemaReques
 					"UI: what happens in Jamf Security Cloud to devices that leave Jamf Pro.\n\n" +
 					"- `keep_deleted_or_retired`: keep deleted or retired devices in Jamf Security Cloud.\n" +
 					"- `remove_deleted_or_retired`: remove deleted or retired devices from Jamf Security Cloud.\n" +
-					"- `remove_deleted_or_unmanaged`: also remove devices Jamf Pro reports as no longer managed.",
+					"- `remove_deleted_or_unmanaged`: also remove devices Jamf Pro reports as no longer managed.\n\n" +
+					createOnlyNote(defaultUEMAutoDeleteBehaviour),
 				Optional: true,
 				Computed: true,
-				Default:  stringdefault.StaticString(defaultUEMAutoDeleteBehaviour),
+				PlanModifiers: []planmodifier.String{
+					planmodifiers.CreateOnlyDefaultString(defaultUEMAutoDeleteBehaviour),
+				},
 				Validators: []validator.String{
 					stringvalidator.OneOf(uemAutoDeleteBehaviourValues()...),
 				},
@@ -398,25 +418,31 @@ func (r *UEMConnectResource) Schema(ctx context.Context, _ resource.SchemaReques
 			},
 			"device_risk_uem_signaling_enabled": schema.BoolAttribute{
 				MarkdownDescription: "**\"Enable device risk UEM signaling\"** in the Jamf Security Cloud admin " +
-					"UI: whether a device's risk level is sent back to Jamf Pro.",
+					"UI: whether a device's risk level is sent back to Jamf Pro. " + createOnlyNote("false"),
 				Optional: true,
 				Computed: true,
-				Default:  booldefault.StaticBool(false),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(false),
+				},
 			},
 			"disable_sync_on_auth_error": schema.BoolAttribute{
 				MarkdownDescription: "**\"Disable syncs when the credentials are expired or the user account is " +
 					"locked\"** in the Jamf Security Cloud admin UI. Leaving this on stops repeated failing syncs " +
-					"after the credentials stop working.",
+					"after the credentials stop working. " + createOnlyNote("true"),
 				Optional: true,
 				Computed: true,
-				Default:  booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(true),
+				},
 			},
 			"concurrent_device_sync_enabled": schema.BoolAttribute{
 				MarkdownDescription: "**\"Sync multiple devices simultaneously for faster inventory updates\"** in " +
-					"the Jamf Security Cloud admin UI.",
+					"the Jamf Security Cloud admin UI. " + createOnlyNote("true"),
 				Optional: true,
 				Computed: true,
-				Default:  booldefault.StaticBool(true),
+				PlanModifiers: []planmodifier.Bool{
+					planmodifiers.CreateOnlyDefaultBool(true),
+				},
 			},
 			"user_data_field_mapping": schema.SingleNestedAttribute{
 				MarkdownDescription: "**\"User data field mapping\"** in the Jamf Security Cloud admin UI: which " +
