@@ -63,7 +63,8 @@ var stronglyTypedComponentIdentifiers = map[string]struct{}{
 // legacyPayloadSettingsBehaviour documents how Jamf treats the settings written for a legacy payload,
 // appended to every legacy-payload schema description. It deliberately covers only what an author
 // cannot learn from a diagnostic: what the provider absorbs silently, and the one case it cannot fix
-// (an import cannot recover a redacted value). The rules the plan-time schema check reports — an
+// (an import cannot recover a redacted value, so appendRedactedValueProblems refuses the placeholder
+// until the author replaces it). The rules the plan-time schema check reports — an
 // unrecognised or miscased key, a wrong value type, a missing required key, an out-of-range integer —
 // are named there, with the offending path and Apple's spelling, so they are summarised here rather
 // than enumerated. See the SDK's appleschemas/profiles.
@@ -85,5 +86,6 @@ const legacyPayloadSettingsBehaviour = "The platform validates each payload agai
 	"can stay in configuration; and Apple's common payload metadata (`payloadDisplayName`, `payloadOrganization`, " +
 	"`payloadVersion`) is stamped onto every payload and hidden unless you set it yourself. " +
 	"Values the platform treats as credentials (a Wi-Fi `Password`, and `EAPClientConfiguration`'s `UserName`, `UserPassword` " +
-	"and `OuterIdentity`) are returned redacted, and the provider keeps what you wrote so the plan still settles. " +
-	"An imported blueprint carries the redaction, because the real value cannot be read back."
+	"and `OuterIdentity`) are returned redacted, here and in a `raw_component`, and the provider keeps what you wrote so the plan still settles. " +
+	"An imported blueprint carries the redaction, because the real value cannot be read back. " +
+	"Set the real value in a generated configuration before you apply it. The provider refuses a redacted value in either place during `plan`."

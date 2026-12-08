@@ -962,6 +962,11 @@ func TestAccDataSource_BlueprintComponents(t *testing.T) {
 // wrong type and a missing required key both fail the write outright, and a miscased key is stored
 // under Apple's spelling, which configuration could never match. Every case here was wire-probed
 // against a live tenant before being pinned.
+//
+// One step is not Apple's rule but the provider's (issue #605): a Wi-Fi Password set to the
+// asterisks the platform returns in place of a credential, as an imported or generated
+// configuration carries it, is refused at plan, because applying it would store the asterisks as
+// the credential.
 func TestAccResource_Blueprint_LegacyPayloads_SchemaValidation(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	suffix := testhelpers.RunSuffix()
@@ -1032,6 +1037,11 @@ func TestAccResource_Blueprint_LegacyPayloads_SchemaValidation(t *testing.T) {
 				// Terraform wraps diagnostic text at roughly 80 columns, so the pattern must stay
 				// inside one rendered line (see the payload type, which the message quotes first).
 				ExpectError: regexp.MustCompile(`payload type "com\.apple\.Dock" is not spelled`),
+				PlanOnly:    true,
+			},
+			{
+				Config:      config("com.apple.wifi.managed", `jsonencode({ SSID_STR = "TF-ACC-REDACTED", EncryptionType = "WPA2", AutoJoin = true, Password = "**********" })`),
+				ExpectError: regexp.MustCompile(`holds a redacted value`),
 				PlanOnly:    true,
 			},
 			{
@@ -1268,6 +1278,111 @@ func TestAccResource_Blueprint_LegacyPayloads_RedactedCredentials(t *testing.T) 
 				ConfigPlanChecks: resource.ConfigPlanChecks{
 					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
 				},
+			},
+		},
+	})
+}
+
+// TestAccResource_Blueprint_RawLegacyProfile_RedactedCredentials is the same round trip for a legacy
+// configuration profile authored as a raw_component (issue #605). Jamf redacts its credentials
+// exactly as it does for legacy_payloads, so without restoring the authored value step 1 fails with
+// an inconsistent result and leaves the blueprint tainted, which is what a live run before the fix
+// produced on 2026-11-30. The penultimate step pins the plan-time refusal of the asterisks; the last
+// one returns to a valid configuration, because the post-test destroy plans with the last step's
+// configuration and the refusal would block it.
+//
+// The payload authors the metadata Jamf stamps onto every payload (payloadIdentifier, payloadUUID,
+// payloadDisplayName, payloadOrganization, payloadVersion) with the values Jamf keeps, because a
+// raw_component is compared verbatim: without them the round trip fails on the stamped keys alone,
+// which is not what this test is about.
+func TestAccResource_Blueprint_RawLegacyProfile_RedactedCredentials(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-raw-legacy-redacted-" + suffix
+	addr := "jamfplatform_blueprints_blueprint.test_raw_legacy_redacted"
+
+	config := func(ssid, password string) string {
+		return testBlueprintConfig(smartGroupHCL("rawlegacyredacted"), fmt.Sprintf(`
+			resource "jamfplatform_blueprints_blueprint" "test_raw_legacy_redacted" {
+				name          = %q
+				description   = "Acceptance test — safe to delete"
+				deployed      = false
+				device_groups = [jamfplatform_device_group.scope.id]
+
+				component_blocks = [
+					{
+						name = "Wi-Fi"
+						raw_component = [
+							{
+								identifier = "com.jamf.ddm-configuration-profile"
+								configuration = {
+									payloadDisplayName = %q
+									payloadContent = jsonencode([
+										{
+											payloadType         = "com.apple.wifi.managed"
+											payloadIdentifier   = "6F1D7C0E-0000-4000-8000-00000000A605"
+											payloadUUID         = "6F1D7C0E-0000-4000-8000-00000000A605"
+											payloadDisplayName  = "Wi-Fi"
+											payloadOrganization = "JAMF Software"
+											payloadVersion      = 1
+											SSID_STR            = %q
+											EncryptionType      = "WPA2"
+											AutoJoin            = true
+											Password            = %q
+											EAPClientConfiguration = {
+												AcceptEAPTypes = [25]
+												UserName       = "svc-wifi"
+												UserPassword   = "not-a-real-password-abc123"
+												OuterIdentity  = "anonymous"
+											}
+										}
+									])
+								}
+							}
+						]
+					},
+				]
+			}
+		`, name, name, ssid, password))
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckBlueprintResourcesDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config("TF-ACC-RAW-REDACTED", "not-a-real-psk-abc123"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(addr, "id"),
+					resource.TestCheckResourceAttr(addr, "name", name),
+				),
+			},
+			{
+				Config: config("TF-ACC-RAW-REDACTED", "not-a-real-psk-abc123"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config: config("TF-ACC-RAW-REDACTED-2", "not-a-real-psk-abc123"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttrSet(addr, "id"),
+				),
+			},
+			{
+				Config: config("TF-ACC-RAW-REDACTED-2", "not-a-real-psk-abc123"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config:      config("TF-ACC-RAW-REDACTED-2", "**********"),
+				ExpectError: regexp.MustCompile(`holds a redacted value`),
+				PlanOnly:    true,
+			},
+			{
+				Config:   config("TF-ACC-RAW-REDACTED-2", "not-a-real-psk-abc123"),
+				PlanOnly: true,
 			},
 		},
 	})

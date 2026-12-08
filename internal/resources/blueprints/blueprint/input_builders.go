@@ -82,16 +82,10 @@ func (r *BlueprintResource) collectBlockComponents(ctx context.Context, block Co
 		}
 
 		if helpers.IsConfiguredValue(comp.Configuration) {
-			configMap := make(map[string]string)
-			configDiags := comp.Configuration.ElementsAs(ctx, &configMap, false)
+			jsonObj, configDiags := rawConfigurationObject(ctx, comp.Configuration)
 			if configDiags.HasError() {
 				diags.Append(configDiags...)
 				continue
-			}
-
-			jsonObj := make(map[string]any)
-			for key, value := range configMap {
-				setNestedValue(jsonObj, key, value)
 			}
 
 			jsonBytes, err := json.Marshal(jsonObj)

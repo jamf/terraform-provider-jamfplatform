@@ -665,6 +665,71 @@ func TestRestoreRedactedValues_DoesNotSubstituteNonRedactedValue(t *testing.T) {
 	}
 }
 
+// TestUpdateComponentBlocksFromAPI_RawLegacyProfileRestoresRedactedCredential pins the read side of
+// issue #605 for a legacy configuration profile authored as a raw_component. Jamf returns its
+// credentials as asterisks exactly as it does for legacy_payloads, and raw_component is Optional
+// only, so without the authored value restored the first apply fails with an inconsistent result
+// (wire-probed 2026-11-30). Only a value the author wrote at the same path is put back, so a
+// credential configured outside Terraform keeps its asterisks, and the restore is scoped to the
+// legacy profile identifier, the only component the probe found redacted. An import reads the
+// legacy profile into legacy_payloads, so it never reaches this path.
+func TestUpdateComponentBlocksFromAPI_RawLegacyProfileRestoresRedactedCredential(t *testing.T) {
+	ctx := context.Background()
+
+	const authored = `[{"AutoJoin":true,"EAPClientConfiguration":{"AcceptEAPTypes":[25],"OuterIdentity":"anonymous","UserName":"svc-user","UserPassword":"s3cret"},` +
+		`"Password":"psk-secret","SSID_STR":"EXAMPLE-CORP","payloadIdentifier":"pi","payloadType":"com.apple.wifi.managed","payloadUUID":"pi"}]`
+	const stored = `[{"AutoJoin":true,"EAPClientConfiguration":{"AcceptEAPTypes":[25],"OuterIdentity":"**********","UserName":"**********","UserPassword":"**********"},` +
+		`"Password":"**********","SSID_STR":"EXAMPLE-CORP","payloadIdentifier":"pi","payloadType":"com.apple.wifi.managed","payloadUUID":"pi"}]`
+
+	const withoutCredentials = `[{"AutoJoin":true,"SSID_STR":"EXAMPLE-CORP","payloadIdentifier":"pi","payloadType":"com.apple.wifi.managed","payloadUUID":"pi"}]`
+
+	for _, tc := range []struct {
+		name       string
+		identifier string
+		authored   string
+		want       string
+	}{
+		{name: "authored credentials", identifier: legacyConfigProfileIdentifier, authored: authored, want: authored},
+		{name: "credentials not authored", identifier: legacyConfigProfileIdentifier, authored: withoutCredentials, want: stored},
+		{name: "other component", identifier: "com.example.component", authored: authored, want: stored},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			configuration, diags := types.MapValueFrom(ctx, types.StringType, map[string]string{
+				"payloadDisplayName": "bp",
+				"payloadContent":     tc.authored,
+			})
+			if diags.HasError() {
+				t.Fatalf("building the authored configuration: %v", diags)
+			}
+			model := &BlueprintResourceModel{ComponentBlocks: []ComponentBlockModel{{
+				Components: []ComponentModel{{Identifier: types.StringValue(tc.identifier), Configuration: configuration}},
+			}}}
+			blueprint := &blueprints.BlueprintDetail{
+				Steps: []blueprints.BlueprintStep{{
+					Components: []blueprints.Component{{
+						Identifier:    tc.identifier,
+						Configuration: json.RawMessage(`{"payloadDisplayName":"bp","payloadContent":` + stored + `}`),
+					}},
+				}},
+			}
+
+			if diags := updateModelFromAPIResponse(ctx, model, blueprint); diags.HasError() {
+				t.Fatalf("unexpected error diagnostics: %v", diags)
+			}
+			if len(model.ComponentBlocks) != 1 || len(model.ComponentBlocks[0].Components) != 1 {
+				t.Fatalf("expected one block holding one raw_component, got %+v", model.ComponentBlocks)
+			}
+			var got map[string]string
+			if diags := model.ComponentBlocks[0].Components[0].Configuration.ElementsAs(ctx, &got, false); diags.HasError() {
+				t.Fatalf("reading the configuration: %v", diags)
+			}
+			if got["payloadContent"] != tc.want {
+				t.Errorf("payloadContent = %s, want %s", got["payloadContent"], tc.want)
+			}
+		})
+	}
+}
+
 // --- Typed components in blocks ---
 
 // TestUpdateComponentBlocksFromAPI_TypedComponentStaysOutOfRawComponent pins that a component with a
