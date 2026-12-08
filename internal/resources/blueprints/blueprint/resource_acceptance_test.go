@@ -7,6 +7,7 @@ package blueprint_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -1281,6 +1282,153 @@ func TestAccResource_Blueprint_LegacyPayloads_RedactedCredentials(t *testing.T) 
 			},
 		},
 	})
+}
+
+// TestAccResource_Blueprint_ImportedCredentialSurvivesRename pins issue #645. Jamf returns a Wi-Fi
+// Password as a run of asterisks, so a blueprint imported into configuration carries the mask. An
+// update that changes only the name must not send steps, because a write of steps without the real
+// value removes the credential from the stored payload, and the plan must accept the mask while
+// component_blocks equals state. Only the key's presence can be observed, never the value.
+//
+// Step 2 drops the blueprint from state without destroying it, and step 3 persists an import so
+// state holds the mask, as it does for an operator. Step 4 renames the blueprint with the mask still
+// configured; the refusal of #625 applies only when the blocks change, which this step does not do.
+// Step 6 changes the blocks and must be refused, and step 7 returns to a valid configuration because
+// the post-test destroy plans with the last step's.
+func TestAccResource_Blueprint_ImportedCredentialSurvivesRename(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	name := "tf-acc-import-rename-" + suffix
+	addr := "jamfplatform_blueprints_blueprint.test_import_rename"
+
+	config := func(blueprintName, password, ssid string) string {
+		return testBlueprintConfig(smartGroupHCL("importrename"), fmt.Sprintf(`
+			resource "jamfplatform_blueprints_blueprint" "test_import_rename" {
+				name          = %q
+				description   = "Acceptance test — safe to delete"
+				deployed      = false
+				device_groups = [jamfplatform_device_group.scope.id]
+
+				component_blocks = [
+					{
+						name = "Wi-Fi"
+						legacy_payloads = [
+							{
+								payload_type = "com.apple.wifi.managed"
+								settings = jsonencode({
+									SSID_STR       = %q
+									EncryptionType = "WPA2"
+									AutoJoin       = true
+									Password       = %q
+								})
+							}
+						]
+					},
+				]
+			}
+		`, blueprintName, ssid, password))
+	}
+
+	forgotten := func() string {
+		return smartGroupHCL("importrename") + `
+			removed {
+				from = jamfplatform_blueprints_blueprint.test_import_rename
+				lifecycle {
+					destroy = false
+				}
+			}
+		`
+	}
+
+	var blueprintID string
+	passwordKeyStored := func() resource.TestCheckFunc {
+		return func(s *terraform.State) error {
+			stored, err := storedWifiPasswordKey(t, blueprintID)
+			if err != nil {
+				return err
+			}
+			if !stored {
+				return fmt.Errorf("blueprint %s no longer stores a Password key on its Wi-Fi payload", blueprintID)
+			}
+			return nil
+		}
+	}
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckBlueprintResourcesDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config(name, "not-a-real-psk-abc123", "TF-ACC-IMPORT"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					captureBlueprintID(addr, &blueprintID),
+					passwordKeyStored(),
+				),
+			},
+			{
+				Config: testBlueprintConfig(forgotten(), ""),
+			},
+			{
+				Config:             config(name, "**********", "TF-ACC-IMPORT"),
+				ResourceName:       addr,
+				ImportState:        true,
+				ImportStateIdFunc:  func(*terraform.State) (string, error) { return blueprintID, nil },
+				ImportStatePersist: true,
+			},
+			{
+				Config: config(name+"-renamed", "**********", "TF-ACC-IMPORT"),
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "name", name+"-renamed"),
+					passwordKeyStored(),
+				),
+			},
+			{
+				Config: config(name+"-renamed", "**********", "TF-ACC-IMPORT"),
+				ConfigPlanChecks: resource.ConfigPlanChecks{
+					PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+				},
+			},
+			{
+				Config:      config(name+"-renamed", "**********", "TF-ACC-IMPORT-2"),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)holds\s+a\s+redacted\s+value`),
+			},
+			{
+				Config: config(name+"-renamed", "not-a-real-psk-abc123", "TF-ACC-IMPORT-2"),
+				Check:  passwordKeyStored(),
+			},
+		},
+	})
+}
+
+// storedWifiPasswordKey reports whether the blueprint's stored Wi-Fi payload carries a Password key.
+func storedWifiPasswordKey(t *testing.T, blueprintID string) (bool, error) {
+	t.Helper()
+
+	if blueprintID == "" {
+		return false, fmt.Errorf("no blueprint id was captured")
+	}
+	blueprint, err := bpSDK.New(testhelpers.NewAcceptanceClient(t)).GetBlueprint(context.Background(), blueprintID)
+	if err != nil {
+		return false, fmt.Errorf("reading blueprint %s: %w", blueprintID, err)
+	}
+	for _, step := range blueprint.Steps {
+		for _, component := range step.Components {
+			var configuration struct {
+				PayloadContent []map[string]any `json:"payloadContent"`
+			}
+			if err := json.Unmarshal(component.Configuration, &configuration); err != nil {
+				continue
+			}
+			for _, payload := range configuration.PayloadContent {
+				if payload["payloadType"] == "com.apple.wifi.managed" {
+					_, ok := payload["Password"]
+					return ok, nil
+				}
+			}
+		}
+	}
+	return false, fmt.Errorf("blueprint %s stores no Wi-Fi payload", blueprintID)
 }
 
 // TestAccResource_Blueprint_RawLegacyProfile_RedactedCredentials is the same round trip for a legacy

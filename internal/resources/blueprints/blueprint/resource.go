@@ -194,8 +194,7 @@ func sharedComponentAttributes() map[string]schema.Attribute {
 			MarkdownDescription: "Raw component configuration using key-value pairs. " +
 				"Use it for a component this resource has no attribute for, or to manage one without its " +
 				"attribute's checks. A component managed by its own attribute cannot also be declared here.",
-			Optional:   true,
-			Validators: []validator.Set{rawComponentRedactionValidator{}},
+			Optional: true,
 			NestedObject: schema.NestedAttributeObject{
 				Attributes: map[string]schema.Attribute{
 					"identifier": schema.StringAttribute{
@@ -408,7 +407,8 @@ func (r *BlueprintResource) Configure(ctx context.Context, req resource.Configur
 // no change is left untouched so the resource keeps showing an empty plan.
 //
 // It also warns about any legacy payload or declaration whose content is known only at apply, on
-// create as well as update — see uncheckedPayloadWarnings.
+// create as well as update — see uncheckedPayloadWarnings — and refuses a redacted credential in a
+// legacy payload whenever component_blocks is being written — see redactedValueProblems.
 func (r *BlueprintResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	// Runs ahead of the create/destroy guard below: a blueprint entering or
 	// leaving management changes what devices receive, so both are worth an
@@ -418,6 +418,9 @@ func (r *BlueprintResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 
 	if !req.Plan.Raw.IsNull() {
 		resp.Diagnostics.Append(uncheckedPayloadWarnings(ctx, req.Config)...)
+		if req.State.Raw.IsNull() || componentBlocksChanged(ctx, req.Plan, req.State) {
+			resp.Diagnostics.Append(redactedValueProblems(ctx, req.Config)...)
+		}
 	}
 
 	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {

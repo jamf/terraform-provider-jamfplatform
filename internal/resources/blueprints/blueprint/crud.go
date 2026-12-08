@@ -172,9 +172,15 @@ func (r *BlueprintResource) Read(ctx context.Context, req resource.ReadRequest, 
 
 // Update updates the Blueprint resource.
 //
-// It reads the blueprint first only when the configuration writes legacy payloads, since that read
-// exists to preserve their service-owned identifiers and nothing else consumes it — see
-// hasLegacyPayloads, whose condition mirrors buildSteps'.
+// It leaves steps out of the request when component_blocks is unchanged from state, so a rename, a
+// description edit or a device-group change cannot rewrite the stored payloads: Jamf returns some
+// credentials masked, and a write of steps without the real value removes them (issue #645). The
+// service keeps what it holds when steps is absent. When the comparison reports a difference, even
+// one that is only a reformatting, steps are sent as they always were.
+//
+// When steps are sent it reads the blueprint first only if the configuration writes legacy payloads,
+// since that read exists to preserve their service-owned identifiers and nothing else consumes it —
+// see hasLegacyPayloads, whose condition mirrors buildSteps'.
 func (r *BlueprintResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var data BlueprintResourceModel
 
@@ -198,29 +204,32 @@ func (r *BlueprintResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	var stored *storedLegacyPayloadIdentifiers
-	if data.hasLegacyPayloads() {
-		var storedDiags diag.Diagnostics
-		stored, storedDiags = r.readStoredLegacyPayloadIdentifiers(updateCtx, data.ID.ValueString())
-		resp.Diagnostics.Append(storedDiags...)
-		if resp.Diagnostics.HasError() {
-			return
-		}
-	}
-
-	steps, diags := r.buildSteps(ctx, &data, stored)
-	if diags.HasError() {
-		resp.Diagnostics.Append(diags...)
-		return
-	}
-
 	updateReq := &blueprints.UpdateBlueprintRequest{
 		Name:        data.Name.ValueStringPointer(),
 		Description: data.Description.ValueStringPointer(),
 		Scope: &blueprints.BlueprintScope{
 			DeviceGroups: deviceGroups,
 		},
-		Steps: &steps,
+	}
+
+	writesSteps := componentBlocksChanged(ctx, req.Plan, req.State)
+	if writesSteps {
+		var stored *storedLegacyPayloadIdentifiers
+		if data.hasLegacyPayloads() {
+			var storedDiags diag.Diagnostics
+			stored, storedDiags = r.readStoredLegacyPayloadIdentifiers(updateCtx, data.ID.ValueString())
+			resp.Diagnostics.Append(storedDiags...)
+			if resp.Diagnostics.HasError() {
+				return
+			}
+		}
+
+		steps, stepDiags := r.buildSteps(ctx, &data, stored)
+		if stepDiags.HasError() {
+			resp.Diagnostics.Append(stepDiags...)
+			return
+		}
+		updateReq.Steps = &steps
 	}
 
 	if err := r.client.UpdateBlueprint(updateCtx, data.ID.ValueString(), updateReq); err != nil {
@@ -249,7 +258,9 @@ func (r *BlueprintResource) Update(ctx context.Context, req resource.UpdateReque
 		}
 	}
 
-	resp.Diagnostics.Append(checkLegacyPayloadDiscards(&data, blueprint)...)
+	if writesSteps {
+		resp.Diagnostics.Append(checkLegacyPayloadDiscards(&data, blueprint)...)
+	}
 	resp.Diagnostics.Append(updateModelFromAPIResponse(ctx, &data, blueprint)...)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, blueprintIdentityModel{ID: data.ID})...)

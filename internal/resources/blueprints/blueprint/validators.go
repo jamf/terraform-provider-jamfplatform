@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 	appleprofiles "github.com/jamf/jamfplatform-go-sdk/appleschemas/profiles"
@@ -39,8 +40,9 @@ import (
 // exactly one preference domain. A Mac applies one of several and drops the others, and Jamf
 // discards an empty dictionary. See appendMCXDomainProblems.
 //
-// And it refuses a setting that holds Jamf's redaction placeholder, which an imported or generated
-// configuration carries in place of a credential. See appendRedactedValueProblems.
+// The redaction placeholder is not checked here: whether a configured placeholder is a problem
+// depends on whether component_blocks is being written, which only ModifyPlan can tell by comparing
+// with state. See redactedValueProblems.
 //
 // A payload whose settings are not yet known is skipped silently. Terraform calls validators twice
 // during a plan: first while validating, when module variables and each.key or each.value are still
@@ -63,7 +65,7 @@ func (v legacyPayloadSchemaValidator) Description(ctx context.Context) string {
 func (v legacyPayloadSchemaValidator) MarkdownDescription(context.Context) string {
 	_, release := appleprofiles.Provenance()
 	return fmt.Sprintf(
-		"each payload's settings must match Apple's declared keys for its payload type (schemas from %s), a custom settings payload must set exactly one preference domain, and no setting may hold a redacted value",
+		"each payload's settings must match Apple's declared keys for its payload type (schemas from %s) and a custom settings payload must set exactly one preference domain",
 		release,
 	)
 }
@@ -97,7 +99,6 @@ func (v legacyPayloadSchemaValidator) ValidateList(ctx context.Context, req vali
 
 		appendPayloadProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry, entry.AtName("payload_type"), entry.AtName("settings"))
 		appendMCXDomainProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, entry.AtName("settings"))
-		appendRedactedValueProblems(&resp.Diagnostics, payload.PayloadType.ValueString(), settings, "", entry.AtName("settings"))
 	}
 }
 
@@ -121,7 +122,7 @@ const redactedValueSummary = "Legacy payload setting holds a redacted value"
 //
 // It is an error rather than a warning for the same reason as appendPayloadProblems: the outcome it
 // prevents is a green apply that breaks the payload on the device. It runs over legacy payload
-// settings only, in legacy_payloads and in a raw_component (see rawComponentRedactionValidator),
+// settings only, in legacy_payloads and in a raw_component (see redactedValueProblems),
 // because those are the only settings the provider restores a redaction for, and it recognises the
 // value rather than a list of keys for the reason redactionSentinel gives. Its findings sit beside
 // the schema and preference-domain findings and change neither.
@@ -141,7 +142,66 @@ func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, se
 	}
 }
 
-// rawComponentRedactionValidator refuses Jamf's redaction placeholder in a legacy configuration
+// redactedValueProblems refuses Jamf's redaction placeholder anywhere the provider would write it,
+// from ModifyPlan. It runs on create, and on an update only when component_blocks differs from state
+// (see componentBlocksChanged), because an update that leaves the blocks alone does not send steps
+// and so cannot store the placeholder (issue #645). A placeholder that equals what state holds is
+// therefore accepted, which is how an imported blueprint is renamed or re-scoped without first
+// supplying credentials it is not changing.
+//
+// It belongs in ModifyPlan rather than in a schema validator because a validator sees configuration
+// alone and cannot compare with state. The configuration is read with GetAttribute, value by value,
+// for the reason uncheckedPayloadWarnings gives.
+func redactedValueProblems(ctx context.Context, config tfsdk.Config) diag.Diagnostics {
+	var diags diag.Diagnostics
+
+	blocksPath := path.Root("component_blocks")
+	var blocks types.List
+	if d := config.GetAttribute(ctx, blocksPath, &blocks); d.HasError() || !helpers.IsConfiguredValue(blocks) {
+		return diags
+	}
+	for i, element := range blocks.Elements() {
+		block, ok := element.(types.Object)
+		if !ok || !helpers.IsConfiguredValue(block) {
+			continue
+		}
+		blockPath := blocksPath.AtListIndex(i)
+		attrs := block.Attributes()
+		if list, ok := attrs["legacy_payloads"].(types.List); ok {
+			appendLegacyPayloadRedactedProblems(ctx, &diags, list, blockPath.AtName("legacy_payloads"))
+		}
+		if set, ok := attrs["raw_component"].(types.Set); ok {
+			appendRawComponentRedactedProblems(ctx, &diags, set, blockPath.AtName("raw_component"))
+		}
+	}
+
+	return diags
+}
+
+// appendLegacyPayloadRedactedProblems reports the redacted settings of a block's typed legacy
+// payload list, each on its payload's settings attribute.
+func appendLegacyPayloadRedactedProblems(ctx context.Context, diags *diag.Diagnostics, list types.List, at path.Path) {
+	if !helpers.IsConfiguredValue(list) {
+		return
+	}
+	var payloads []BlockLegacyPayloadModel
+	if d := list.ElementsAs(ctx, &payloads, false); d.HasError() {
+		return
+	}
+	for i, payload := range payloads {
+		if !helpers.IsConfiguredValue(payload.PayloadType) || !helpers.IsConfiguredValue(payload.Settings) || payload.Settings.ValueString() == "" {
+			continue
+		}
+		var settings map[string]any
+		if err := json.Unmarshal([]byte(payload.Settings.ValueString()), &settings); err != nil {
+			continue
+		}
+		entry := at.AtListIndex(i)
+		appendRedactedValueProblems(diags, payload.PayloadType.ValueString(), settings, "", entry.AtName("settings"))
+	}
+}
+
+// appendRawComponentRedactedProblems reports Jamf's redaction placeholder in a legacy configuration
 // profile authored as a raw_component, for the reason appendRedactedValueProblems gives. A legacy
 // profile moved out of legacy_payloads to skip the Apple schema checks still has its credentials
 // restored on read (see mapStepComponents), so a placeholder carried across from an imported
@@ -155,36 +215,25 @@ func appendRedactedValueProblems(diags *diag.Diagnostics, payloadType string, se
 // element, so Terraform highlights raw_component itself, and the position in the detail is what
 // locates the value. A component whose identifier or configuration is not yet known is skipped, for
 // the reason legacyPayloadSchemaValidator gives.
-type rawComponentRedactionValidator struct{}
-
-func (v rawComponentRedactionValidator) Description(ctx context.Context) string {
-	return v.MarkdownDescription(ctx)
-}
-
-func (v rawComponentRedactionValidator) MarkdownDescription(context.Context) string {
-	return "no setting of a legacy configuration profile payload may hold a redacted value"
-}
-
-// ValidateSet checks every legacy configuration profile in a block's raw_component set.
-func (v rawComponentRedactionValidator) ValidateSet(ctx context.Context, req validator.SetRequest, resp *validator.SetResponse) {
-	if !helpers.IsConfiguredValue(req.ConfigValue) {
+func appendRawComponentRedactedProblems(ctx context.Context, diags *diag.Diagnostics, set types.Set, at path.Path) {
+	if !helpers.IsConfiguredValue(set) {
 		return
 	}
 
-	for _, element := range req.ConfigValue.Elements() {
+	for _, element := range set.Elements() {
 		object, ok := element.(types.Object)
 		if !ok || !helpers.IsConfiguredValue(object) {
 			continue
 		}
 		var component ComponentModel
-		if diags := object.As(ctx, &component, basetypes.ObjectAsOptions{}); diags.HasError() {
+		if d := object.As(ctx, &component, basetypes.ObjectAsOptions{}); d.HasError() {
 			continue
 		}
 		if component.Identifier.ValueString() != legacyConfigProfileIdentifier || !helpers.IsConfiguredValue(component.Configuration) {
 			continue
 		}
-		configuration, diags := rawConfigurationObject(ctx, component.Configuration)
-		if diags.HasError() {
+		configuration, d := rawConfigurationObject(ctx, component.Configuration)
+		if d.HasError() {
 			continue
 		}
 
@@ -195,7 +244,7 @@ func (v rawComponentRedactionValidator) ValidateSet(ctx context.Context, req val
 				continue
 			}
 			payloadType, _ := payload["payloadType"].(string)
-			appendRedactedValueProblems(&resp.Diagnostics, payloadType, payload, fmt.Sprintf("payloadContent[%d]", i), req.Path.AtSetValue(element).AtName("configuration"))
+			appendRedactedValueProblems(diags, payloadType, payload, fmt.Sprintf("payloadContent[%d]", i), at.AtSetValue(element).AtName("configuration"))
 		}
 	}
 }

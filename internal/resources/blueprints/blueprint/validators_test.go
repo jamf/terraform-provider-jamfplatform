@@ -706,6 +706,14 @@ func wifiSettings(t *testing.T, password, userName, userPassword string) string 
 	return string(encoded)
 }
 
+// redactedLegacyPayloads runs the redaction check over a block's legacy payload list and returns its
+// diagnostics.
+func redactedLegacyPayloads(list types.List) diag.Diagnostics {
+	var diags diag.Diagnostics
+	appendLegacyPayloadRedactedProblems(context.Background(), &diags, list, legacyPayloadsListPath())
+	return diags
+}
+
 // TestLegacyPayloadValidator_RedactedValueIsRefused pins issue #605. The platform returns a Wi-Fi
 // Password, and EAPClientConfiguration's UserName and UserPassword, as a run of asterisks, so an
 // imported blueprint and configuration generated from it carry the asterisks. restoreRedactedValues
@@ -719,7 +727,7 @@ func TestLegacyPayloadValidator_RedactedValueIsRefused(t *testing.T) {
 	const redacted = "**********"
 	const payloadType = "com.apple.wifi.managed"
 
-	diags := validateBlockLegacyPayloads(t, legacyPayloadListValue(t, [2]string{payloadType, wifiSettings(t, redacted, redacted, redacted)}))
+	diags := redactedLegacyPayloads(legacyPayloadListValue(t, [2]string{payloadType, wifiSettings(t, redacted, redacted, redacted)}))
 
 	if len(diags.Warnings()) != 0 {
 		t.Errorf("the finding must be an error, not a warning: %v", diags.Warnings())
@@ -769,7 +777,7 @@ func TestLegacyPayloadValidator_RealCredentialPasses(t *testing.T) {
 			t.Parallel()
 
 			settings := wifiSettings(t, tc.password, "svc-wifi", "not-a-real-password-abc123")
-			if diags := validateBlockLegacyPayloads(t, legacyPayloadListValue(t, [2]string{"com.apple.wifi.managed", settings})); len(diags) != 0 {
+			if diags := redactedLegacyPayloads(legacyPayloadListValue(t, [2]string{"com.apple.wifi.managed", settings})); len(diags) != 0 {
 				t.Errorf("a payload with no redacted value produced diagnostics: %v", diags)
 			}
 		})
@@ -864,13 +872,9 @@ func rawComponentsSetPath() path.Path {
 
 // validateRawComponents runs the raw_component validator over a value and returns its diagnostics.
 func validateRawComponents(set types.Set) diag.Diagnostics {
-	var resp validator.SetResponse
-	rawComponentRedactionValidator{}.ValidateSet(
-		context.Background(),
-		validator.SetRequest{Path: rawComponentsSetPath(), ConfigValue: set},
-		&resp,
-	)
-	return resp.Diagnostics
+	var diags diag.Diagnostics
+	appendRawComponentRedactedProblems(context.Background(), &diags, set, rawComponentsSetPath())
+	return diags
 }
 
 // TestRawComponentValidator_RedactedLegacyProfileValueIsRefused pins issue #605 for a legacy
