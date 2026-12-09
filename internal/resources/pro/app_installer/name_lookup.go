@@ -11,23 +11,21 @@ import (
 
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
 
 // errTitleNotInCatalog reports that the App Catalog holds no title whose display
-// name equals the requested one exactly. It is the resolver's own verdict rather
-// than a server status, because Jamf Pro answers a name that matches nothing with
-// an empty list and a 200.
-var errTitleNotInCatalog = errors.New("no App Catalog title has that exact name")
+// name equals the requested one exactly. It is the shared resolver's verdict, kept
+// under this name because every caller and test in the package matches on it.
+var errTitleNotInCatalog = appcatalog.ErrTitleNotInCatalog
 
 // titleCatalog is the App Catalog title snapshot the name resolvers read.
 // Declaring it as an interface keeps the resolvers unit-testable without a live
 // client, and keeps them ignorant of where the snapshot came from — in production
 // it is the provider-instance cache in internal/providerdata, read once per
 // terraform invocation rather than once per resource instance.
-type titleCatalog interface {
-	Titles(ctx context.Context) ([]pro.AppTitle, error)
-}
+type titleCatalog = appcatalog.Catalog
 
 // catalogOrNil converts a possibly-nil cache pointer into a titleCatalog value,
 // returning a nil interface rather than a non-nil interface holding a nil pointer.
@@ -57,54 +55,14 @@ func readAppTitleCatalog(ctx context.Context, client *pro.Client) ([]pro.AppTitl
 }
 
 // resolveTitleIDByName resolves an App Catalog title display name to its catalog
-// ID, matching the name EXACTLY.
-//
-// Jamf Pro's own `titleName` filter cannot be trusted to decide the match: it is a
-// case-insensitive glob, so `titleName=="jamf composer"` and `titleName=="Jamf*"`
-// both match "Jamf Composer" (wire-verified). Accepting the server's verdict would
-// store the user's spelling, then reverse-resolve it to the canonical name on the
-// next Read and produce a perpetual diff — the trap
-// STYLE_GUIDE §"Referencing a server-managed catalog by name" warns about. So the
-// match is decided here on byte equality, over the whole catalog: the candidate set
-// is the cached full-catalog snapshot rather than a per-name filtered request, so
-// no server-side filter is involved at all and every instance in a configuration
-// shares one read.
-//
-// A name that matches nothing, or matches only case-insensitively, returns
-// errTitleNotInCatalog; two titles sharing one exact name return an ambiguity
-// error rather than an arbitrary pick.
+// ID, matching the name EXACTLY. The match is decided in internal/common/appcatalog,
+// which the blueprint App Catalog component shares, for the reason
+// STYLE_GUIDE §"Referencing a server-managed catalog by name" gives: Jamf Pro's own
+// `titleName` filter is a case-insensitive glob, so accepting its verdict would
+// store the user's spelling and then reverse-resolve it to the canonical name on the
+// next Read, a perpetual diff.
 func resolveTitleIDByName(ctx context.Context, catalog titleCatalog, name string) (string, error) {
-	if catalog == nil {
-		return "", errors.New("no App Catalog client configured")
-	}
-	if name == "" {
-		return "", errTitleNotInCatalog
-	}
-
-	candidates, err := catalog.Titles(ctx)
-	if err != nil {
-		return "", err
-	}
-
-	var matches []pro.AppTitle
-	for _, t := range candidates {
-		if t.TitleName == name {
-			matches = append(matches, t)
-		}
-	}
-
-	switch len(matches) {
-	case 0:
-		return "", errTitleNotInCatalog
-	case 1:
-		return matches[0].ID, nil
-	default:
-		ids := make([]string, 0, len(matches))
-		for _, m := range matches {
-			ids = append(ids, m.ID)
-		}
-		return "", fmt.Errorf("the App Catalog holds %d titles named %q (IDs %s); reference one by ID instead", len(matches), name, strings.Join(ids, ", "))
-	}
+	return appcatalog.ResolveTitleID(ctx, catalog, name)
 }
 
 // errDeploymentNotFound reports that no deployment carries the requested name
