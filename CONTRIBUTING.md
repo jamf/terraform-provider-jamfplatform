@@ -289,6 +289,10 @@ See [STYLE_GUIDE.md §Dependencies](contributing/package-layout.md#dependencies)
 
 The policy users are told is in [Versioning, deprecations and supported versions](templates/guides/versioning-and-support.md), and that guide is the source of truth: patch releases are bug fixes only, minor releases carry everything else including breaking changes, and a major release is reserved for a coordinated clean-up. Change the policy there, then here.
 
+Run `go mod tidy` and confirm CI is green before you tag. goreleaser no longer tidies the module during a release, so an untidy `go.mod` ships as it stands.
+
+Only people on the `Release Tag Protection` ruleset's bypass list can create a `v*` tag. Pushing one starts the release workflow, which runs in the `release` environment and waits for a required reviewer to approve. `TF_SIGNING_KEY` and `TF_SIGNING_KEY_PASSPHRASE` live in that environment's secrets, not at repository level, so rotating the signing key means updating them there.
+
 Before you tag a release, bump `github.com/jamf/jamfplatform-go-sdk` to its latest tag. The SDK carries the Apple schema tables that `jamfplatform_blueprint` checks at plan time. The provider rejects any key or declaration type those tables don't know, so a release on a stale SDK fails plans for settings the Jamf Pro editor already offers.
 
 A removal that breaks configuration is announced first: deprecate the attribute, wait 90 days, then remove it. The procedure, the `PRO-DEPRECATED` marker and the weekly sweep that opens the removal issue are in [STYLE_GUIDE.md §Jamf Pro Terraform schema deprecation](contributing/endpoint-lifecycle.md#jamf-pro-terraform-schema-deprecation--90-day-window), which also covers a change of type and the Set-to-List exception.
