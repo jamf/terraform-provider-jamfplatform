@@ -101,7 +101,7 @@ A [`jamfplatform_pro_app_installer`](../resources/pro_app_installer) deployment 
 - **The catalog is a subset.** A title App Installers deploys may be absent from the Jamf App Catalog. The plan reports it, and that app stays on App Installers.
 - **Self Service.** `app_catalog` does not offer Self Service delivery. An app users install on demand stays on App Installers until it does.
 
-Moving an app means one manager takes over from the other. Jamf's blueprint takes over an app that MDM install commands distributed earlier, and those commands fail for it while the blueprint manages it. Removing the app from the blueprint, or from its scope, hands it back and deletes it from the computer. Do not leave the same app in both, and try the move on a small device group first.
+Moving an app means one manager takes over from the other. Jamf documents that a blueprint takes over an app distributed earlier with MDM install commands, and that those commands fail for it while the blueprint manages it. Removing the app from the blueprint, or from its scope, hands it back and deletes it from the computer. Jamf's page does not say whether an App Installers deployment counts, so do not rely on the takeover. Remove the deployment first, do not leave the same app in both, and try the move on a small device group.
 
 ## Importing
 
