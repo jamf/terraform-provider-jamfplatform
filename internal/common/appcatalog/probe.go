@@ -143,8 +143,7 @@ func (p *Prober) Missing(ctx context.Context, ids []string) (map[string]struct{}
 		absent, err := p.probe(ctx, chunk)
 		if err != nil {
 			firstErr = err
-			var accepted *probeAcceptedError
-			if errors.As(err, &accepted) {
+			if _, ok := errors.AsType[*probeAcceptedError](err); ok {
 				p.halted = err
 			}
 			break
