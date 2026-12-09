@@ -189,6 +189,7 @@ func populatedTypedComponentAttributes(block ComponentBlockModel) []typedCompone
 		component components.ComponentConverter
 	}{
 		{"ai_governance", "AI governance", block.AIGovernance != nil, block.AIGovernance},
+		{"app_catalog", "app catalog", block.AppCatalog != nil, block.AppCatalog},
 		{"audio_accessory_settings", "audio accessory settings", block.AudioAccessorySettings != nil, block.AudioAccessorySettings},
 		{"custom_declarations", "custom declarations", block.CustomDeclarations != nil, block.CustomDeclarations},
 		{"disk_management_settings", "disk management settings", block.DiskManagementSettings != nil, block.DiskManagementSettings},

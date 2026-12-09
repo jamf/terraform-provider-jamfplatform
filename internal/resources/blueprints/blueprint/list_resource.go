@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/listskip"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/listtimeouts"
@@ -55,6 +56,7 @@ func NewBlueprintListResource() list.ListResource {
 // settled on for policies.
 type BlueprintListResource struct {
 	client *blueprints.Client
+	titles *providerdata.AppTitleCatalogCache
 }
 
 // Metadata sets the list resource type name.
@@ -83,6 +85,7 @@ func (r *BlueprintListResource) Configure(ctx context.Context, req resource.Conf
 	}
 
 	r.client = blueprints.New(pd.Client)
+	r.titles = providerdata.ConfigureAppTitleCatalog(pd, appcatalog.ReadTitles)
 }
 
 // ListResourceConfigSchema describes the supported list filters.
@@ -187,6 +190,7 @@ func (r *BlueprintListResource) List(ctx context.Context, req list.ListRequest, 
 			var state BlueprintResourceModel
 			var hydrate diag.Diagnostics
 			hydrate.Append(updateModelFromAPIResponse(ctx, &state, detail)...)
+			hydrate.Append(hydrateAppCatalogNames(ctx, titleCatalog(r.titles), state.ComponentBlocks, nil)...)
 			if !hydrate.HasError() {
 				hydrate.Append(result.Resource.Set(ctx, &state)...)
 			}

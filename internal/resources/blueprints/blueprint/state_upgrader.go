@@ -907,6 +907,7 @@ type componentBlockModelV3 struct {
 	ActivationConditions      types.String                                   `tfsdk:"activation_conditions"`
 	Components                []ComponentModel                               `tfsdk:"raw_component"`
 	AIGovernance              *components.AIGovernanceComponent              `tfsdk:"ai_governance"`
+	AppCatalog                *components.AppCatalogComponent                `tfsdk:"app_catalog"`
 	AppleDeclarations         *appleDeclarationsComponentV3                  `tfsdk:"apple_declarations"`
 	AudioAccessorySettings    *components.AudioAccessorySettingsComponent    `tfsdk:"audio_accessory_settings"`
 	CustomDeclarations        *components.CustomDeclarationsComponent        `tfsdk:"custom_declarations"`
@@ -965,6 +966,7 @@ func (m blueprintResourceModelV3) upgrade() *blueprintResourceModelV4 {
 			ActivationConditions:      block.ActivationConditions,
 			Components:                block.Components,
 			AIGovernance:              block.AIGovernance,
+			AppCatalog:                block.AppCatalog,
 			AudioAccessorySettings:    block.AudioAccessorySettings,
 			CustomDeclarations:        block.CustomDeclarations,
 			DiskManagementSettings:    block.DiskManagementSettings,

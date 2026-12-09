@@ -38,6 +38,13 @@ func (r *BlueprintResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
+	diags = resolveAppCatalogIDs(createCtx, titleCatalog(r.titles), data.ComponentBlocks)
+	if diags.HasError() {
+		resp.Diagnostics.Append(diags...)
+		return
+	}
+	appNames := appCatalogNamesByID(data.ComponentBlocks)
+
 	steps, diags := r.buildSteps(ctx, &data, nil)
 	if diags.HasError() {
 		resp.Diagnostics.Append(diags...)
@@ -82,6 +89,7 @@ func (r *BlueprintResource) Create(ctx context.Context, req resource.CreateReque
 
 	resp.Diagnostics.Append(checkLegacyPayloadDiscards(&data, blueprint)...)
 	resp.Diagnostics.Append(updateModelFromAPIResponse(ctx, &data, blueprint)...)
+	resp.Diagnostics.Append(hydrateAppCatalogNames(createCtx, titleCatalog(r.titles), data.ComponentBlocks, appNames)...)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, blueprintIdentityModel{ID: data.ID})...)
 	if resp.Diagnostics.HasError() {
@@ -160,7 +168,9 @@ func (r *BlueprintResource) Read(ctx context.Context, req resource.ReadRequest, 
 		return
 	}
 
+	appNames := appCatalogNamesByID(data.ComponentBlocks)
 	resp.Diagnostics.Append(updateModelFromAPIResponse(ctx, &data, blueprint)...)
+	resp.Diagnostics.Append(hydrateAppCatalogNames(readCtx, titleCatalog(r.titles), data.ComponentBlocks, appNames)...)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, blueprintIdentityModel{ID: data.ID})...)
 	if resp.Diagnostics.HasError() {
@@ -214,6 +224,12 @@ func (r *BlueprintResource) Update(ctx context.Context, req resource.UpdateReque
 
 	writesSteps := componentBlocksChanged(ctx, req.Plan, req.State)
 	if writesSteps {
+		resolveDiags := resolveAppCatalogIDs(updateCtx, titleCatalog(r.titles), data.ComponentBlocks)
+		resp.Diagnostics.Append(resolveDiags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+
 		var stored *storedLegacyPayloadIdentifiers
 		if data.hasLegacyPayloads() {
 			var storedDiags diag.Diagnostics
@@ -261,7 +277,9 @@ func (r *BlueprintResource) Update(ctx context.Context, req resource.UpdateReque
 	if writesSteps {
 		resp.Diagnostics.Append(checkLegacyPayloadDiscards(&data, blueprint)...)
 	}
+	appNames := appCatalogNamesByID(data.ComponentBlocks)
 	resp.Diagnostics.Append(updateModelFromAPIResponse(ctx, &data, blueprint)...)
+	resp.Diagnostics.Append(hydrateAppCatalogNames(updateCtx, titleCatalog(r.titles), data.ComponentBlocks, appNames)...)
 
 	resp.Diagnostics.Append(helpers.SetIdentity(ctx, resp.Identity, blueprintIdentityModel{ID: data.ID})...)
 	if resp.Diagnostics.HasError() {

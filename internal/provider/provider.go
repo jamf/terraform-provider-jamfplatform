@@ -188,6 +188,7 @@ const (
 	envTenantID             = "JAMFPLATFORM_TENANT_ID"
 	envMinRequestIntervalMs = "JAMFPLATFORM_MIN_REQUEST_INTERVAL_MS"
 	envImpactAlerts         = "JAMFPLATFORM_IMPACT_ALERTS"
+	envValidateAppCatalog   = "JAMFPLATFORM_VALIDATE_APP_CATALOG"
 
 	envCustomHeaders           = "JAMFPLATFORM_CUSTOM_HEADERS"
 	envAuthorizationHeaderName = "JAMFPLATFORM_AUTHORIZATION_HEADER_NAME"
@@ -216,6 +217,7 @@ type JamfPlatformProviderModel struct {
 	TenantID             types.String `tfsdk:"tenant_id"`
 	MinRequestIntervalMs types.Int64  `tfsdk:"min_request_interval_ms"`
 	ImpactAlerts         types.Bool   `tfsdk:"impact_alerts"`
+	ValidateAppCatalog   types.Bool   `tfsdk:"validate_app_catalog"`
 	NameCollisionCheck   types.Object `tfsdk:"name_collision_check"`
 	FileSources          types.Object `tfsdk:"file_sources"`
 
@@ -354,6 +356,17 @@ func (p *JamfPlatformProvider) Schema(ctx context.Context, req provider.SchemaRe
 					"Can also be set via the JAMFPLATFORM_IMPACT_ALERTS environment variable, which accepts the values of Go's `strconv.ParseBool` (`true`, `false`, `1`, `0`, …). An unparseable value leaves alerts off and raises a configure-time warning. This attribute, when set, always takes precedence over the variable. " +
 					"This does not change any Jamf Pro setting; to configure the alerts Jamf Pro shows in its own web interface, use `jamfplatform_pro_impact_alert_notification_settings`. " +
 					"See the [Impact alerts guide](../guides/impact-alerts) for how to read the figures, how to consume them in CI, and what they cost.",
+			},
+			"validate_app_catalog": schema.BoolAttribute{
+				Optional: true,
+				MarkdownDescription: "Check during `terraform plan` that each app a blueprint's `app_catalog` names is in the Jamf App Catalog. " +
+					"Jamf Pro lists more titles for App Installers than the Jamf App Catalog carries, and nothing on a title says which. " +
+					"The check sends one request that cannot create anything for each planned blueprint that adds or changes an `app_catalog`, " +
+					"and reports an app the catalog lacks against its `app_name`, instead of letting the apply fail. A check that cannot be read produces a warning and the plan continues. " +
+					"On by default. Set it to `false` to skip the request, for example when plans must not call the blueprints service. " +
+					"Can also be set via the JAMFPLATFORM_VALIDATE_APP_CATALOG environment variable, which accepts the values of Go's `strconv.ParseBool`. " +
+					"An unparseable value leaves the check on and raises a configure-time warning. This attribute, when set, always takes precedence over the variable. " +
+					"See the [App Catalog guide](../guides/blueprint-app-catalog).",
 			},
 			"name_collision_check": schema.SingleNestedAttribute{
 				Optional: true,
@@ -527,6 +540,11 @@ func (p *JamfPlatformProvider) Configure(ctx context.Context, req provider.Confi
 	if impactEnabled {
 		pd.EnableImpactAlerts()
 	}
+	appCatalogEnabled, appCatalogWarn := appCatalogValidationEnabled(data.ValidateAppCatalog)
+	if appCatalogWarn != "" {
+		resp.Diagnostics.AddWarning("Invalid JAMFPLATFORM_VALIDATE_APP_CATALOG", appCatalogWarn)
+	}
+	pd.EnableAppCatalogValidation(appCatalogEnabled)
 	collisionCfg, collisionWarnings := resolveNameCollisionCheck(data.NameCollisionCheck)
 	for _, w := range collisionWarnings {
 		resp.Diagnostics.AddWarning("Invalid name collision check setting", w)
@@ -991,6 +1009,30 @@ func impactAlertsEnabled(attr types.Bool) (enabled bool, warning string) {
 				"Accepted values are those of Go's strconv.ParseBool: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False. "+
 				"The impact_alerts provider attribute, when set, takes precedence over this variable.",
 			envImpactAlerts, v)
+	}
+	return enabled, ""
+}
+
+// appCatalogValidationEnabled resolves the validate_app_catalog setting, the attribute always taking
+// precedence over the environment variable. The check is on unless switched off: an unset attribute
+// and an unset variable leave it on, and an unparseable variable leaves it on with a warning, since
+// the safe reading of a typo is the default rather than the setting the operator may have meant to
+// turn off.
+func appCatalogValidationEnabled(attr types.Bool) (enabled bool, warning string) {
+	if !attr.IsNull() && !attr.IsUnknown() {
+		return attr.ValueBool(), ""
+	}
+	v, ok := os.LookupEnv(envValidateAppCatalog)
+	if !ok || strings.TrimSpace(v) == "" {
+		return true, ""
+	}
+	enabled, err := strconv.ParseBool(strings.TrimSpace(v))
+	if err != nil {
+		return true, fmt.Sprintf(
+			"%s is set to %q, which is not a valid boolean, so the App Catalog check stays on. "+
+				"Accepted values are those of Go's strconv.ParseBool: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False. "+
+				"The validate_app_catalog provider attribute, when set, takes precedence over this variable.",
+			envValidateAppCatalog, v)
 	}
 	return enabled, ""
 }

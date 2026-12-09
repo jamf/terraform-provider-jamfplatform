@@ -3,7 +3,11 @@
 
 package blueprint
 
-import "github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
+import (
+	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
+)
 
 // Constants for blueprint deployment states. The SDK also generates
 // OUT_OF_DATE, which nothing here compares against.
@@ -43,7 +47,8 @@ const (
 
 // stronglyTypedComponentIdentifiers lists all component identifiers that have strongly-typed representations.
 var stronglyTypedComponentIdentifiers = map[string]struct{}{
-	"com.jamf.ai-governance": {},
+	"com.jamf.ai-governance":       {},
+	appcatalog.ComponentIdentifier: {},
 	blueprints.AudioAccessorySettingsComponentIdentifierComJamfDdmAudioAccessorySettings: {},
 	blueprints.CustomDeclarationsComponentIdentifierComJamfDdmCustomDeclarations:         {},
 	blueprints.DiskManagementComponentIdentifierComJamfDdmDiskManagement:                 {},
