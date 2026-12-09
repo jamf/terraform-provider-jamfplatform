@@ -495,7 +495,7 @@ has no caller.
 | Job | What it does | Gating | Timeout |
 |---|---|---|---|
 | `plan` | `go vet -tags acceptance ./...`, then `scripts/acctargets` → `scripts/acclanes` → the lane matrix | — | 15 min |
-| `acceptance` | One job per lane, `fail-fast: false`, `-p=1`, in the GitHub `acceptance` environment, against Terraform `1.15.*`. Ends with a per-lane summary that **fails** a lane which planned packages and ran no tests | Needs `plan`; skipped when the matrix is empty | 6 h (default) |
+| `acceptance` | One job per lane, `fail-fast: false`, `-p=1`, in the GitHub `acceptance` environment, against Terraform `1.17.3`, pinned by hand in `acceptance.yml` and `integration-tests.yml` (Dependabot does not track the `terraform_version` input, so bump both together). Ends with a per-lane summary that **fails** a lane which planned packages and ran no tests | Needs `plan`; skipped when the matrix is empty | 6 h (default) |
 | `acceptance-gate` | The single required check for branch protection. Asserts the result rather than inferring it: a skipped matrix passes only when the plan said there was nothing to run | Needs `plan` + `acceptance`, `if: always()` | default |
 
 Branch protection should require **`Acceptance`** (the `acceptance-gate` job),
