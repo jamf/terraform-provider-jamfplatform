@@ -151,7 +151,7 @@ func AppCatalogComponentSchema() map[string]schema.Attribute {
 						},
 					},
 					"app_id": schema.StringAttribute{
-						MarkdownDescription: "ID of the app in the Jamf App Catalog. Found from `app_name`.",
+						MarkdownDescription: "ID of the app in the Jamf App Catalog. Resolved from `app_name`.",
 						Computed:            true,
 						PlanModifiers: []planmodifier.String{
 							useStateForUnknownWhileSiblingUnchanged("app_name"),

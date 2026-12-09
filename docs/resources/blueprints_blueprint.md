@@ -619,7 +619,7 @@ Optional:
 
 Read-Only:
 
-- `app_id` (String) ID of the app in the Jamf App Catalog. Found from `app_name`.
+- `app_id` (String) ID of the app in the Jamf App Catalog. Resolved from `app_name`.
 
 <a id="nestedatt--component_blocks--app_catalog--apps--maintenance_windows"></a>
 ### Nested Schema for `component_blocks.app_catalog.apps.maintenance_windows`

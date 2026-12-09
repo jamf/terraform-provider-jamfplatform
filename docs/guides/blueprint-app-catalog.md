@@ -46,7 +46,7 @@ An app already distributed with an MDM install command comes under the blueprint
 
 ## Naming an app
 
-An app is named, never numbered. Write `app_name` exactly as the catalog lists it, including case. The provider finds the app's ID and reports it as `app_id`. Two names that differ only in case are different names, and `Google chrome` is refused.
+Set `app_name` to the name the catalog lists, with the same case. The provider looks up the app's ID and reports it as `app_id`. `Google chrome` does not match `Google Chrome`.
 
 The [`jamfplatform_pro_app_installer_titles`](../data-sources/pro_app_installer_titles) data source lists the names.
 
@@ -70,7 +70,7 @@ Times are `HH:mm:ss` on a 24-hour clock, for example `22:00:00`. An `end_time` e
 
 ## Apps Jamf Pro lists but the catalog lacks
 
-App Installers lists more titles than the Jamf App Catalog carries, and nothing on a title says which are in it. A name can therefore resolve and still be one a blueprint cannot install.
+App Installers lists more titles than the Jamf App Catalog carries, and nothing on a title says which are in it. A name can resolve to a title that a blueprint cannot install.
 
 During `terraform plan` the provider asks the blueprints service about every app in a component the plan adds or changes. It sends one request that cannot create anything, and reports an app the catalog lacks against that app's `app_name`:
 
@@ -87,12 +87,12 @@ Catalog does not carry it, so a blueprint cannot install it.
 
 The check:
 
-- Runs only for a create, or an update that changes that block's `app_catalog`. A plan that changes nothing, a refresh and a destroy never run it, so a title that later leaves the catalog does not fail a plan that changes nothing.
+- Runs for a create, or an update that changes that block's `app_catalog`. A no-change plan, a refresh and a destroy skip it, so a title that later leaves the catalog cannot fail them.
 - Skips an `app_name` Terraform cannot know until apply.
 - Turns an unreadable answer into a warning. The apply reports the same errors.
 - Is on by default. Set `validate_app_catalog = false` in the provider block, or `JAMFPLATFORM_VALIDATE_APP_CATALOG=false`, to stop it. The apply still refuses an app the catalog lacks.
 
-A title two catalog entries share a name for cannot be named. Declare the component as a `raw_component` and use the title ID.
+Two titles can share one name, and the name then picks neither. Declare the component as a `raw_component` and give the title ID.
 
 ## Importing
 
