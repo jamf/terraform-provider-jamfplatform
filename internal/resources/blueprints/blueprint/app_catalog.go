@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
@@ -69,6 +70,10 @@ func resolveAppCatalogIDs(ctx context.Context, catalog appcatalog.Catalog, block
 		for appIndex := range block.AppCatalog.Apps {
 			app := &block.AppCatalog.Apps[appIndex]
 			at := appCatalogAppNamePath(blockIndex, appIndex)
+
+			if known(app.AppID) && app.AppID.ValueString() != "" {
+				continue
+			}
 
 			id, err := appcatalog.ResolveTitleID(ctx, catalog, app.AppName.ValueString())
 			switch {
@@ -143,6 +148,17 @@ func known(value attr.Value) bool {
 func hydrateAppCatalogNames(ctx context.Context, catalog appcatalog.Catalog, blocks []ComponentBlockModel, prior map[string]string) diag.Diagnostics {
 	var diags diag.Diagnostics
 
+	var titles []pro.AppTitle
+	var listErr error
+	if catalog != nil {
+		titles, listErr = catalog.Titles(ctx)
+	}
+	namesByID := make(map[string]string, len(titles))
+	for _, title := range titles {
+		namesByID[title.ID] = title.TitleName
+	}
+
+	var unnamed []string
 	for blockIndex, block := range blocks {
 		if block.AppCatalog == nil {
 			continue
@@ -151,7 +167,7 @@ func hydrateAppCatalogNames(ctx context.Context, catalog appcatalog.Catalog, blo
 			app := &block.AppCatalog.Apps[appIndex]
 			id := app.AppID.ValueString()
 
-			if name, ok := appcatalog.TitleNameForID(ctx, catalog, id); ok {
+			if name, ok := namesByID[id]; ok {
 				app.AppName = types.StringValue(name)
 				continue
 			}
@@ -160,10 +176,19 @@ func hydrateAppCatalogNames(ctx context.Context, catalog appcatalog.Catalog, blo
 				continue
 			}
 			app.AppName = types.StringNull()
-			diags.AddAttributeWarning(appCatalogAppNamePath(blockIndex, appIndex), "Could not name an App Catalog app",
-				fmt.Sprintf("The blueprint carries the App Catalog app with id %q, and Jamf Pro's list of titles does not name it, "+
-					"so app_name could not be filled in. Set app_name to the app's name. Until then the plan proposes the change.", id))
+			unnamed = append(unnamed, id)
+			if listErr == nil {
+				diags.AddAttributeWarning(appCatalogAppNamePath(blockIndex, appIndex), "Could not name an App Catalog app",
+					fmt.Sprintf("The blueprint carries the App Catalog app with id %q, and Jamf Pro's list of titles does not name it, "+
+						"so app_name is empty. Set app_name to the app's name. Until then the plan proposes the change.", id))
+			}
 		}
+	}
+	if listErr != nil && len(unnamed) > 0 {
+		diags.AddWarning("Could not read the App Catalog titles",
+			fmt.Sprintf("Reading Jamf Pro's list of App Catalog titles failed: %s. "+
+				"app_name is empty for the apps with ids %s. Run the command again once the read works, or set app_name to each app's name.",
+				helpers.APIErrorDetail(listErr), strings.Join(unnamed, ", ")))
 	}
 	return diags
 }

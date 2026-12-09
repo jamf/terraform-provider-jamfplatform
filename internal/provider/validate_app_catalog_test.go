@@ -4,6 +4,7 @@
 package provider
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -26,7 +27,8 @@ func TestAppCatalogValidationEnabled(t *testing.T) {
 		{name: "environment 0", attr: types.BoolNull(), env: new("0"), want: false},
 		{name: "environment true", attr: types.BoolNull(), env: new("true"), want: true},
 		{name: "environment whitespace tolerated", attr: types.BoolNull(), env: new("  false  "), want: false},
-		{name: "unparseable environment value leaves the check on with a warning", attr: types.BoolNull(), env: new("no thanks"), want: true, wantWarn: true},
+		{name: "unparseable environment value turns the check off with a warning", attr: types.BoolNull(), env: new("no thanks"), want: false, wantWarn: true},
+		{name: "environment off is unparseable and turns the check off", attr: types.BoolNull(), env: new("off"), want: false, wantWarn: true},
 		{name: "empty environment value is the default", attr: types.BoolNull(), env: new(""), want: true},
 		{name: "blank environment value is the default", attr: types.BoolNull(), env: new("   "), want: true},
 		{name: "attribute true overrides environment false", attr: types.BoolValue(true), env: new("false"), want: true},
@@ -36,8 +38,11 @@ func TestAppCatalogValidationEnabled(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(envValidateAppCatalog, "")
 			if tc.env != nil {
 				t.Setenv(envValidateAppCatalog, *tc.env)
+			} else {
+				_ = os.Unsetenv(envValidateAppCatalog)
 			}
 			got, warn := appCatalogValidationEnabled(tc.attr)
 			if got != tc.want {

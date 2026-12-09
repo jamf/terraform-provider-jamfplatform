@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
+	"time"
 
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
@@ -41,6 +42,11 @@ const (
 
 	probeBlueprintName = "terraform-provider-jamfplatform app catalog check"
 	probeStepName      = "Step 1"
+
+	// cleanupTimeout bounds the delete of a blueprint a probe stored by mistake. It runs on a context
+	// detached from the plan's, because a cancelled plan is exactly when the delete would otherwise
+	// be skipped.
+	cleanupTimeout = 30 * time.Second
 )
 
 // maxProbeApps is the number of ids one probe request checks: the component's limit less the sentinel.
@@ -48,6 +54,14 @@ const maxProbeApps = MaxApps - 1
 
 // appIDFieldRe captures the index of an app in the field the service attributes an error to.
 var appIDFieldRe = regexp.MustCompile(`configuration\.apps\[(\d+)\]\.appId$`)
+
+// probeAcceptedError is the one unusable outcome that must stop every later probe: the service
+// stored the blueprint. It unwraps to ErrProbeUnusable.
+type probeAcceptedError struct{ message string }
+
+func (e *probeAcceptedError) Error() string { return e.message }
+
+func (e *probeAcceptedError) Unwrap() error { return ErrProbeUnusable }
 
 // ErrProbeUnusable reports that a membership check ran and could not be read. It says nothing about
 // the apps: the create stays the authority and reports the same errors, so a caller treats this as at
@@ -70,14 +84,19 @@ type BlueprintWriter interface {
 // id after that is unchecked, and the whole answer is discarded as unusable rather than read as "all
 // available".
 //
+// If the service ever accepts a probe, the sentinel no longer protects anything: the blueprint that was
+// stored is deleted, and the Prober refuses every later check with the same error rather than risk
+// storing another.
+//
 // A verdict is remembered for the life of the Prober. Terraform plans a resource once to show the plan
 // and again when it applies, and a title that leaves the catalogue between the two fails the create,
 // which is the authority. Safe for concurrent use; checks run one at a time.
 type Prober struct {
 	client BlueprintWriter
 
-	mu    sync.Mutex
-	known map[string]bool
+	mu     sync.Mutex
+	known  map[string]bool
+	halted error
 }
 
 // NewProber returns a Prober that issues its requests through client.
@@ -98,6 +117,10 @@ func (p *Prober) Missing(ctx context.Context, ids []string) (map[string]struct{}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
+
+	if p.halted != nil {
+		return missing, p.halted
+	}
 
 	var pending []string
 	seen := map[string]struct{}{}
@@ -120,6 +143,10 @@ func (p *Prober) Missing(ctx context.Context, ids []string) (map[string]struct{}
 		absent, err := p.probe(ctx, chunk)
 		if err != nil {
 			firstErr = err
+			var accepted *probeAcceptedError
+			if errors.As(err, &accepted) {
+				p.halted = err
+			}
 			break
 		}
 		for _, id := range chunk {
@@ -157,9 +184,13 @@ func (p *Prober) probe(ctx context.Context, ids []string) (map[string]struct{}, 
 	})
 	if err == nil {
 		if created != nil && created.ID != "" {
-			_ = p.client.DeleteBlueprint(ctx, created.ID)
+			cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+			defer cancel()
+			if delErr := p.client.DeleteBlueprint(cleanupCtx, created.ID); delErr != nil {
+				return nil, &probeAcceptedError{fmt.Sprintf("Jamf accepted the check request and stored blueprint %q. Deleting it failed (%v). Delete it by hand. No further checks will be sent", created.ID, delErr)}
+			}
 		}
-		return nil, fmt.Errorf("%w: the request was accepted, which the sentinel id should have prevented, and the blueprint it stored was removed", ErrProbeUnusable)
+		return nil, &probeAcceptedError{"Jamf accepted the check request, which the sentinel id should have prevented. The stored blueprint was deleted. No further checks will be sent"}
 	}
 
 	apiErr := jamfplatform.AsAPIError(err)
@@ -169,16 +200,16 @@ func (p *Prober) probe(ctx context.Context, ids []string) (map[string]struct{}, 
 
 	absent := map[int]struct{}{}
 	for _, detail := range apiErr.Details() {
-		if detail.Code != codeNotFound {
-			continue
-		}
 		match := appIDFieldRe.FindStringSubmatch(detail.Field)
 		if match == nil {
 			continue
 		}
 		index, convErr := strconv.Atoi(match[1])
 		if convErr != nil {
-			continue
+			return nil, fmt.Errorf("%w: the answer named an unreadable app index %q", ErrProbeUnusable, match[1])
+		}
+		if detail.Code != codeNotFound {
+			return nil, fmt.Errorf("%w: the answer gave code %q for app %d, and the check only reads NOT_FOUND", ErrProbeUnusable, detail.Code, index)
 		}
 		absent[index] = struct{}{}
 	}

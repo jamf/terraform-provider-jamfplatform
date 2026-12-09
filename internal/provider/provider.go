@@ -365,7 +365,7 @@ func (p *JamfPlatformProvider) Schema(ctx context.Context, req provider.SchemaRe
 					"and reports an app the catalog lacks against its `app_name`, instead of letting the apply fail. A check that cannot be read produces a warning and the plan continues. " +
 					"On by default. Set it to `false` to skip the request, for example when plans must not call the blueprints service. " +
 					"Can also be set via the JAMFPLATFORM_VALIDATE_APP_CATALOG environment variable, which accepts the values of Go's `strconv.ParseBool`. " +
-					"An unparseable value leaves the check on and raises a configure-time warning. This attribute, when set, always takes precedence over the variable. " +
+					"An unparseable value turns the check off and raises a configure-time warning. This attribute, when set, always takes precedence over the variable. " +
 					"See the [App Catalog guide](../guides/blueprint-app-catalog).",
 			},
 			"name_collision_check": schema.SingleNestedAttribute{
@@ -1015,9 +1015,9 @@ func impactAlertsEnabled(attr types.Bool) (enabled bool, warning string) {
 
 // appCatalogValidationEnabled resolves the validate_app_catalog setting, the attribute always taking
 // precedence over the environment variable. The check is on unless switched off: an unset attribute
-// and an unset variable leave it on, and an unparseable variable leaves it on with a warning, since
-// the safe reading of a typo is the default rather than the setting the operator may have meant to
-// turn off.
+// and an unset variable leave it on, and an unparseable variable turns it off with a warning. The check
+// sends a write request during plan, so a typo must never leave it running for an operator who meant
+// to turn it off.
 func appCatalogValidationEnabled(attr types.Bool) (enabled bool, warning string) {
 	if !attr.IsNull() && !attr.IsUnknown() {
 		return attr.ValueBool(), ""
@@ -1028,8 +1028,8 @@ func appCatalogValidationEnabled(attr types.Bool) (enabled bool, warning string)
 	}
 	enabled, err := strconv.ParseBool(strings.TrimSpace(v))
 	if err != nil {
-		return true, fmt.Sprintf(
-			"%s is set to %q, which is not a valid boolean, so the App Catalog check stays on. "+
+		return false, fmt.Sprintf(
+			"%s is set to %q, which is not a valid boolean, so the App Catalog check is off. "+
 				"Accepted values are those of Go's strconv.ParseBool: 1, t, T, TRUE, true, True, 0, f, F, FALSE, false, False. "+
 				"The validate_app_catalog provider attribute, when set, takes precedence over this variable.",
 			envValidateAppCatalog, v)

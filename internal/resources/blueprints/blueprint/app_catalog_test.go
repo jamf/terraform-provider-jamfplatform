@@ -103,6 +103,21 @@ func TestResolveAppCatalogIDs_ReportsOnTheAppNameAttribute(t *testing.T) {
 	}
 }
 
+func TestResolveAppCatalogIDs_KeepsAnIDThePlanAlreadyHolds(t *testing.T) {
+	t.Parallel()
+
+	kept := components.AppCatalogApp{AppName: types.StringValue("Google Chrome"), AppID: types.StringValue("planned-id")}
+	blocks := appCatalogModel(kept, namedApp("Slack"))
+	diags := resolveAppCatalogIDs(context.Background(), fakeTitleCatalog{titles: standardTitles()}, blocks)
+	if diags.HasError() {
+		t.Fatalf("unexpected errors: %v", diags)
+	}
+	apps := blocks[0].AppCatalog.Apps
+	if apps[0].AppID.ValueString() != "planned-id" || apps[1].AppID.ValueString() != "0C9" {
+		t.Errorf("ids = %s, %s, want the planned id kept and the unknown one resolved", apps[0].AppID, apps[1].AppID)
+	}
+}
+
 func TestResolveAppCatalogIDs_StopsOnAnUnreadableList(t *testing.T) {
 	t.Parallel()
 
@@ -159,6 +174,19 @@ func TestHydrateAppCatalogNames(t *testing.T) {
 		withPath, _ := diags.Warnings()[0].(interface{ Path() path.Path })
 		if withPath == nil || withPath.Path().String() != "component_blocks[0].app_catalog.apps[1].app_name" {
 			t.Errorf("warning is not on the app's app_name: %v", diags.Warnings()[0])
+		}
+	})
+
+	t.Run("a failed list read is one warning that carries the error", func(t *testing.T) {
+		t.Parallel()
+		blocks := appCatalogModel(read("0BC"), read("0C9"))
+		diags := hydrateAppCatalogNames(context.Background(), fakeTitleCatalog{err: errors.New("503 unavailable")}, blocks, nil)
+		if diags.HasError() || len(diags.Warnings()) != 1 {
+			t.Fatalf("diagnostics = %v", diags)
+		}
+		detail := diags.Warnings()[0].Detail()
+		if !strings.Contains(detail, "503 unavailable") || !strings.Contains(detail, "0BC") || !strings.Contains(detail, "0C9") {
+			t.Errorf("the warning must carry the read error and the ids it could not name: %s", detail)
 		}
 	})
 
