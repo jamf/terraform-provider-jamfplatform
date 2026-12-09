@@ -94,6 +94,15 @@ The check:
 
 Two titles can share one name, and the name then picks neither. Declare the component as a `raw_component` and give the title ID.
 
+## Moving from App Installers
+
+A [`jamfplatform_pro_app_installer`](../resources/pro_app_installer) deployment and an `app_catalog` entry use the same title names, so the `app_title_name` you already have is the `app_name` to write. Two differences decide whether an app can move.
+
+- **The catalog is a subset.** A title App Installers deploys may be absent from the Jamf App Catalog. The plan reports it, and that app stays on App Installers.
+- **Self Service.** `app_catalog` does not offer Self Service delivery. An app users install on demand stays on App Installers until it does.
+
+Moving an app means one manager takes over from the other. Jamf's blueprint takes over an app that MDM install commands distributed earlier, and those commands fail for it while the blueprint manages it. Removing the app from the blueprint, or from its scope, hands it back and deletes it from the computer. Do not leave the same app in both, and try the move on a small device group first.
+
 ## Importing
 
 An imported blueprint reads each app's name back from the titles list. An app the list no longer names is reported with a warning and its `app_name` left empty, so the next plan proposes the configured name.
