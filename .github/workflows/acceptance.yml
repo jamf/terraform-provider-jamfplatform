@@ -306,7 +306,7 @@ jobs:
       - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         if: steps.guard.outputs.superseded != 'true'
         with:
-          terraform_version: "1.15.9"
+          terraform_version: "1.17.3"
           terraform_wrapper: false
       - run: go mod download
         if: steps.guard.outputs.superseded != 'true'
