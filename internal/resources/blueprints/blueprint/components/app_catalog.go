@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -17,7 +18,6 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
@@ -29,11 +29,12 @@ import (
 
 // AppCatalogComponent installs and keeps up to date the Jamf App Catalog apps a blueprint names.
 //
-// The attribute abstracts two things the wire exposes raw. An app is named by its display name, and
-// the provider resolves the id: the component is keyed on an App Installers title id, which is not
-// a name an administrator knows, and the catalogue is only a subset of those titles (see the
-// appcatalog package). And a schedule is a list of maintenance windows, which is the label the
-// blueprint editor gives it.
+// An app is named by its id, the key the component is stored under. The id is not the App
+// Installers title list's to vouch for: the Jamf App Catalog carries titles that list omits (id 819,
+// Workbrew, wire-probed on the EU gateway 2026-12-10), and the stored component carries no name. The
+// one authority on whether an id is valid is the blueprints service, which the plan asks (see
+// appcatalog.Prober).
+// A schedule is a list of maintenance windows, which is the label the blueprint editor gives it.
 //
 // The wire shape is the SDK's JamfAppCatalogConfiguration, carried by a spec overlay because the
 // published spec does not declare the component yet. Wire-verified against the EU sandbox on
@@ -47,7 +48,7 @@ import (
 // Attribute mapping:
 //
 //	UI label                      attribute             wire field
-//	App                           app_name              (resolved) appId
+//	App                           app_id                appId
 //	Maintenance windows           maintenance_windows   deploymentConfiguration.schedule
 //	Immediate                     maintenance_windows omitted
 //	Start time / End time         start_time / end_time startTime / endTime, HH:mm:ss as sent
@@ -75,15 +76,13 @@ import (
 //     deploymentConfiguration, `{}`, `"schedule": []` and `null` alike. All five read back as the
 //     same thing here: no maintenance windows.
 //
-// App ids are case-sensitive on the wire (09C is found, 09c and 0bc are not), which is another
-// reason the author supplies a name and the provider the id.
+// App ids are case-sensitive on the wire (09C is found, 09c and 0bc are not).
 type AppCatalogComponent struct {
 	Apps []AppCatalogApp `tfsdk:"apps"`
 }
 
 // AppCatalogApp is one app of the component.
 type AppCatalogApp struct {
-	AppName            types.String                  `tfsdk:"app_name"`
 	AppID              types.String                  `tfsdk:"app_id"`
 	MaintenanceWindows []AppCatalogMaintenanceWindow `tfsdk:"maintenance_windows"`
 }
@@ -101,6 +100,8 @@ type AppCatalogMaintenanceWindow struct {
 	StartDate        types.String `tfsdk:"start_date"`
 	EndDate          types.String `tfsdk:"end_date"`
 }
+
+var appCatalogIDPattern = regexp.MustCompile(`^\S+$`)
 
 const (
 	appCatalogMinApps    = 1
@@ -136,32 +137,23 @@ func AppCatalogComponentSchema() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
 		"apps": schema.ListNestedAttribute{
 			MarkdownDescription: "The apps to install and keep up to date, one to " + fmt.Sprint(appcatalog.MaxApps) + ". " +
-				"An app appears at most once. Computers need macOS 14 or later. When the blueprint's scope includes a computer " +
-				"on macOS 26.1 or earlier, list only one app per blueprint.",
+				"An app appears at most once. See Jamf's [App Catalog app management limitations](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide/Jamf_App_Catalog_App_Management_Limitations) for requirements.",
 			Required: true,
 			NestedObject: schema.NestedAttributeObject{
 				Attributes: map[string]schema.Attribute{
-					"app_name": schema.StringAttribute{
-						MarkdownDescription: "Name of the app as the Jamf App Catalog lists it, for example `Google Chrome`. " +
-							"The match is exact, including case. Not every title Jamf Pro offers for App Installers is in the " +
-							"Jamf App Catalog, and a plan reports one that is not.",
+					"app_id": schema.StringAttribute{
+						MarkdownDescription: "ID of the app in the Jamf App Catalog, case-sensitive, for example `819`. " +
+							"The `jamfplatform_pro_app_installer_titles` data source lists the ID of most titles. " +
+							"The [App Catalog guide](../guides/blueprint-app-catalog) shows how to find the ID of an app that list omits.",
 						Required: true,
 						Validators: []validator.String{
-							commonvalidators.NotEmptyString("An empty app_name matches no App Catalog title. Name the app as the catalog lists it."),
-						},
-					},
-					"app_id": schema.StringAttribute{
-						MarkdownDescription: "ID of the app in the Jamf App Catalog. Resolved from `app_name`.",
-						Computed:            true,
-						PlanModifiers: []planmodifier.String{
-							useStateForUnknownWhileSiblingUnchanged("app_name"),
+							commonvalidators.NotEmptyString("An empty app_id matches no App Catalog title."),
+							stringvalidator.RegexMatches(appCatalogIDPattern, "An App Catalog app ID has no spaces, for example `819` or `0BC`."),
 						},
 					},
 					"maintenance_windows": schema.ListNestedAttribute{
-						MarkdownDescription: "**\"Maintenance windows\"**. When a computer may install or update the app. Omit it for **Immediate**: the computer " +
-							"starts downloading as soon as a new version is available. Declare windows for **Scheduled**: downloads start only " +
-							"while a window is open, after a random delay of up to 15 minutes per computer. A window gates the start of a download, " +
-							"not the install: an app that is open installs once the user quits it, even after the window closes. " +
+						MarkdownDescription: "**\"Maintenance windows\"**. When a computer may install or update the app. Omit it for **Immediate**. " +
+							"Declare windows for **Scheduled**. See Jamf's [Blueprints configuration guide](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide) for how each behaves. " +
 							"Up to " + fmt.Sprint(appCatalogMaxWindows) + " windows.",
 						Optional: true,
 						NestedObject: schema.NestedAttributeObject{
@@ -176,7 +168,7 @@ func AppCatalogComponentSchema() map[string]schema.Attribute {
 			},
 			Validators: []validator.List{
 				listvalidator.SizeBetween(appCatalogMinApps, appcatalog.MaxApps),
-				commonvalidators.UniqueStringFieldList("app_name"),
+				commonvalidators.UniqueStringFieldList("app_id"),
 			},
 		},
 	}
@@ -253,20 +245,19 @@ func appCatalogWindowAttributes() map[string]schema.Attribute {
 		},
 		"end_date": schema.StringAttribute{
 			MarkdownDescription: "**\"Schedule end\"**. Last date the window is active, as `YYYY-MM-DD`, on or after `start_date`. " +
-				"Omit it for a window with no end. After the end date the app receives no updates until the schedule changes.",
+				"Omit it for a window with no end.",
 			Optional:   true,
 			Validators: []validator.String{calendarDateValidator{}},
 		},
 	}
 }
 
-// ToRawConfiguration converts the typed component to the wire configuration. Every app needs its id,
-// which the caller resolves from the name before this runs.
+// ToRawConfiguration converts the typed component to the wire configuration.
 func (c *AppCatalogComponent) ToRawConfiguration() (json.RawMessage, error) {
 	apps := make([]blueprints.JamfAppCatalogApp, 0, len(c.Apps))
 	for index, app := range c.Apps {
 		if !helpers.IsConfiguredValue(app.AppID) || app.AppID.ValueString() == "" {
-			return nil, fmt.Errorf("app %d (%q) has no resolved App Catalog id", index, app.AppName.ValueString())
+			return nil, fmt.Errorf("app %d has no App Catalog id", index)
 		}
 		wire := blueprints.JamfAppCatalogApp{AppID: app.AppID.ValueString()}
 		if len(app.MaintenanceWindows) > 0 {
@@ -274,7 +265,7 @@ func (c *AppCatalogComponent) ToRawConfiguration() (json.RawMessage, error) {
 			for _, window := range app.MaintenanceWindows {
 				converted, err := window.toWire()
 				if err != nil {
-					return nil, fmt.Errorf("app %q: %w", app.AppName.ValueString(), err)
+					return nil, fmt.Errorf("app %q: %w", app.AppID.ValueString(), err)
 				}
 				windows = append(windows, converted)
 			}
@@ -325,7 +316,7 @@ func (w AppCatalogMaintenanceWindow) toWire() (blueprints.JamfAppCatalogSchedule
 }
 
 // FromRawConfiguration populates the typed component from the wire configuration. The app name is
-// not on the wire, so it is left null for the caller to reverse-resolve from the id.
+// not on the wire, so it is left null for the caller to fill from the title list.
 func (c *AppCatalogComponent) FromRawConfiguration(raw json.RawMessage) error {
 	var configuration blueprints.JamfAppCatalogConfiguration
 	if err := json.Unmarshal(raw, &configuration); err != nil {
@@ -334,8 +325,7 @@ func (c *AppCatalogComponent) FromRawConfiguration(raw json.RawMessage) error {
 	c.Apps = make([]AppCatalogApp, 0, len(configuration.Apps))
 	for _, wire := range configuration.Apps {
 		app := AppCatalogApp{
-			AppName: types.StringNull(),
-			AppID:   types.StringValue(wire.AppID),
+			AppID: types.StringValue(wire.AppID),
 		}
 		if wire.DeploymentConfiguration != nil && wire.DeploymentConfiguration.Schedule != nil {
 			for _, window := range *wire.DeploymentConfiguration.Schedule {
@@ -473,46 +463,5 @@ func (calendarDateValidator) ValidateString(_ context.Context, req validator.Str
 	if _, err := time.Parse(appCatalogDateLayout, req.ConfigValue.ValueString()); err != nil {
 		resp.Diagnostics.AddAttributeError(req.Path, "Invalid date",
 			fmt.Sprintf("%q is not a calendar date as YYYY-MM-DD.", req.ConfigValue.ValueString()))
-	}
-}
-
-// useStateForUnknownWhileSiblingUnchanged keeps a derived value across plans that do not touch what
-// it derives from. app_id follows app_name: while the name at the same position is unchanged the id
-// is the one already in state, and the moment the name changes it goes unknown so apply resolves it
-// again. Without it every plan that changes anything in the blueprint shows each app id as known
-// after apply.
-//
-// It acts only on an unknown planned value and only when a prior value exists, so it can never turn a
-// create into a known value or carry null.
-func useStateForUnknownWhileSiblingUnchanged(sibling string) planmodifier.String {
-	return siblingUnchangedModifier{sibling: sibling}
-}
-
-var _ planmodifier.String = siblingUnchangedModifier{}
-
-type siblingUnchangedModifier struct{ sibling string }
-
-func (siblingUnchangedModifier) Description(context.Context) string {
-	return "Keeps the prior value while the sibling it derives from is unchanged."
-}
-
-func (m siblingUnchangedModifier) MarkdownDescription(ctx context.Context) string {
-	return m.Description(ctx)
-}
-
-func (m siblingUnchangedModifier) PlanModifyString(ctx context.Context, req planmodifier.StringRequest, resp *planmodifier.StringResponse) {
-	if !req.PlanValue.IsUnknown() || req.StateValue.IsNull() || req.StateValue.IsUnknown() || req.State.Raw.IsNull() {
-		return
-	}
-	siblingPath := req.Path.ParentPath().AtName(m.sibling)
-	var planned, prior types.String
-	if diags := req.Plan.GetAttribute(ctx, siblingPath, &planned); diags.HasError() {
-		return
-	}
-	if diags := req.State.GetAttribute(ctx, siblingPath, &prior); diags.HasError() {
-		return
-	}
-	if !planned.IsNull() && !planned.IsUnknown() && !prior.IsNull() && planned.Equal(prior) {
-		resp.PlanValue = req.StateValue
 	}
 }

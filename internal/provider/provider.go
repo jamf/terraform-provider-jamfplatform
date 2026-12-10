@@ -359,10 +359,9 @@ func (p *JamfPlatformProvider) Schema(ctx context.Context, req provider.SchemaRe
 			},
 			"validate_app_catalog": schema.BoolAttribute{
 				Optional: true,
-				MarkdownDescription: "Check during `terraform plan` that each app a blueprint's `app_catalog` names is in the Jamf App Catalog. " +
-					"Jamf Pro lists more titles for App Installers than the Jamf App Catalog carries, and nothing on a title says which. " +
+				MarkdownDescription: "Check during `terraform plan` that each app ID a blueprint's `app_catalog` names is in the Jamf App Catalog. " +
 					"The check sends one request that cannot create anything for each planned blueprint that adds or changes an `app_catalog`, " +
-					"and reports an app the catalog lacks against its `app_name`, instead of letting the apply fail. A check that cannot be read produces a warning and the plan continues. " +
+					"and reports an app the catalog lacks against its `app_id`, instead of letting the apply fail. When the check cannot get an answer, the plan warns and continues. " +
 					"On by default. Set it to `false` to skip the request, for example when plans must not call the blueprints service. " +
 					"Can also be set via the JAMFPLATFORM_VALIDATE_APP_CATALOG environment variable, which accepts the values of Go's `strconv.ParseBool`. " +
 					"An unparseable value turns the check off and raises a configure-time warning. This attribute, when set, always takes precedence over the variable. " +

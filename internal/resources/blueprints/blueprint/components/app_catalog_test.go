@@ -13,11 +13,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
-	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
-	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
 func stringSet(values ...string) types.Set {
@@ -50,8 +47,8 @@ func dailyWindow() AppCatalogMaintenanceWindow {
 	}
 }
 
-func resolvedApp(name, id string, windows ...AppCatalogMaintenanceWindow) AppCatalogApp {
-	return AppCatalogApp{AppName: types.StringValue(name), AppID: types.StringValue(id), MaintenanceWindows: windows}
+func appWith(id string, windows ...AppCatalogMaintenanceWindow) AppCatalogApp {
+	return AppCatalogApp{AppID: types.StringValue(id), MaintenanceWindows: windows}
 }
 
 func TestAppCatalogToRawConfiguration_PinsTheWireShape(t *testing.T) {
@@ -69,8 +66,8 @@ func TestAppCatalogToRawConfiguration_PinsTheWireShape(t *testing.T) {
 	monthly.MonthDays = intSet(15)
 
 	component := &AppCatalogComponent{Apps: []AppCatalogApp{
-		resolvedApp("Google Chrome", "0BC"),
-		resolvedApp("Slack", "0C9", weekly, monthly),
+		appWith("0BC"),
+		appWith("0C9", weekly, monthly),
 	}}
 
 	raw, err := component.ToRawConfiguration()
@@ -126,13 +123,13 @@ func TestAppCatalogToRawConfiguration_PinsTheWireShape(t *testing.T) {
 	}
 }
 
-func TestAppCatalogToRawConfiguration_RefusesAnUnresolvedApp(t *testing.T) {
+func TestAppCatalogToRawConfiguration_RefusesAnAppWithoutAnID(t *testing.T) {
 	t.Parallel()
 
 	for name, id := range map[string]types.String{"unknown": types.StringUnknown(), "null": types.StringNull(), "empty": types.StringValue("")} {
-		component := &AppCatalogComponent{Apps: []AppCatalogApp{{AppName: types.StringValue("Slack"), AppID: id}}}
-		if _, err := component.ToRawConfiguration(); err == nil || !strings.Contains(err.Error(), "Slack") {
-			t.Errorf("%s id: want an error naming the app, got %v", name, err)
+		component := &AppCatalogComponent{Apps: []AppCatalogApp{{AppID: id}}}
+		if _, err := component.ToRawConfiguration(); err == nil || !strings.Contains(err.Error(), "app 0") {
+			t.Errorf("%s id: want an error naming the app's position, got %v", name, err)
 		}
 	}
 }
@@ -156,9 +153,6 @@ func TestAppCatalogFromRawConfiguration_NormalisesEveryFormOfNoSchedule(t *testi
 		}
 		if component.Apps[0].MaintenanceWindows != nil {
 			t.Errorf("%s: maintenance_windows = %+v, want null so the editor's Immediate does not plan a diff", configuration, component.Apps[0].MaintenanceWindows)
-		}
-		if !component.Apps[0].AppName.IsNull() {
-			t.Errorf("%s: app_name must be left for the caller to resolve, got %v", configuration, component.Apps[0].AppName)
 		}
 	}
 }
@@ -216,9 +210,9 @@ func TestAppCatalogRoundTrip_PreservesOrder(t *testing.T) {
 	daily.EndDate = types.StringValue("2027-01-31")
 
 	original := &AppCatalogComponent{Apps: []AppCatalogApp{
-		resolvedApp("Slack", "0C9", monthly, daily, weekly),
-		resolvedApp("Google Chrome", "0BC"),
-		resolvedApp("Mozilla Firefox", "0B3", weekly),
+		appWith("0C9", monthly, daily, weekly),
+		appWith("0BC"),
+		appWith("0B3", weekly),
 	}}
 	raw, err := original.ToRawConfiguration()
 	if err != nil {
@@ -252,7 +246,7 @@ func windowEqual(a, b AppCatalogMaintenanceWindow) bool {
 func TestAppCatalogIdentifierAndClientComponent(t *testing.T) {
 	t.Parallel()
 
-	component := &AppCatalogComponent{Apps: []AppCatalogApp{resolvedApp("Slack", "0C9")}}
+	component := &AppCatalogComponent{Apps: []AppCatalogApp{appWith("0C9")}}
 	if got := component.GetIdentifier(); got != "com.jamf.alme" {
 		t.Errorf("identifier = %q", got)
 	}
@@ -274,11 +268,11 @@ func TestAppCatalogSchemaShape(t *testing.T) {
 		t.Fatalf("apps must be a required nested list, got %T", attributes["apps"])
 	}
 	nested := apps.NestedObject.Attributes
-	if !nested["app_name"].IsRequired() {
-		t.Error("app_name is what the author supplies")
+	if !nested["app_id"].IsRequired() || nested["app_id"].IsComputed() {
+		t.Error("app_id is what the author supplies")
 	}
-	if !nested["app_id"].IsComputed() || nested["app_id"].IsOptional() {
-		t.Error("app_id is resolved by the provider and must not be settable")
+	if _, present := nested["app_name"]; present {
+		t.Error("the stored component carries no app name, so the schema must not have one")
 	}
 	if !nested["maintenance_windows"].IsOptional() || nested["maintenance_windows"].IsComputed() {
 		t.Error("maintenance_windows is optional and must not be computed, so an omitted Immediate reads back as null")
@@ -439,75 +433,48 @@ func TestCalendarDateValidator(t *testing.T) {
 	}
 }
 
-func appIDModifierRequest(t *testing.T, plannedName, priorName string, planned, prior types.String) planmodifier.StringRequest {
-	t.Helper()
-	ctx := context.Background()
+func TestAppCatalogIDIsValidated(t *testing.T) {
+	t.Parallel()
 
-	root := schema.Schema{Attributes: AppCatalogComponentSchema()}
-	build := func(name string, id types.String) tftypes.Value {
-		state := tfsdk.State{Schema: root, Raw: tftypes.NewValue(root.Type().TerraformType(ctx), nil)}
-		component := AppCatalogComponent{Apps: []AppCatalogApp{{AppName: types.StringValue(name), AppID: id}}}
-		if diags := state.Set(ctx, &component); diags.HasError() {
-			t.Fatalf("building a value: %v", diags)
+	apps := AppCatalogComponentSchema()["apps"].(schema.ListNestedAttribute)
+	attribute := apps.NestedObject.Attributes["app_id"].(schema.StringAttribute)
+	for id, wantError := range map[string]bool{
+		"819": false, "0BC": false, "08A": false, "09c": false,
+		"": true, " 819": true, "819 ": true, "8 19": true, "819\n": true,
+	} {
+		resp := &validator.StringResponse{}
+		for _, v := range attribute.Validators {
+			v.ValidateString(context.Background(), validator.StringRequest{Path: path.Root("app_id"), ConfigValue: types.StringValue(id)}, resp)
 		}
-		return state.Raw
-	}
-	return planmodifier.StringRequest{
-		Path:       path.Root("apps").AtListIndex(0).AtName("app_id"),
-		Plan:       tfsdk.Plan{Schema: root, Raw: build(plannedName, planned)},
-		State:      tfsdk.State{Schema: root, Raw: build(priorName, prior)},
-		PlanValue:  planned,
-		StateValue: prior,
+		if resp.Diagnostics.HasError() != wantError {
+			t.Errorf("%q: error = %v, want %v", id, resp.Diagnostics.HasError(), wantError)
+		}
 	}
 }
 
-func TestAppIDKeepsStateWhileTheNameIsUnchanged(t *testing.T) {
+func TestAppCatalogUniquenessIsOnTheID(t *testing.T) {
 	t.Parallel()
 
-	modifier := useStateForUnknownWhileSiblingUnchanged("app_name")
-	for _, tc := range []struct {
-		name         string
-		planned      string
-		prior        string
-		planValue    types.String
-		stateValue   types.String
-		wantCarried  bool
-		wantNotKnown bool
-	}{
-		{name: "same name carries the id", planned: "Slack", prior: "Slack", planValue: types.StringUnknown(), stateValue: types.StringValue("0C9"), wantCarried: true},
-		{name: "renamed app resolves again", planned: "Zoom", prior: "Slack", planValue: types.StringUnknown(), stateValue: types.StringValue("0C9"), wantNotKnown: true},
-		{name: "no prior id carries nothing", planned: "Slack", prior: "Slack", planValue: types.StringUnknown(), stateValue: types.StringNull(), wantNotKnown: true},
-		{name: "a known plan is left alone", planned: "Slack", prior: "Slack", planValue: types.StringValue("0C9"), stateValue: types.StringValue("0C9"), wantCarried: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			req := appIDModifierRequest(t, tc.planned, tc.prior, tc.planValue, tc.stateValue)
-			resp := &planmodifier.StringResponse{PlanValue: req.PlanValue}
-			modifier.PlanModifyString(context.Background(), req, resp)
-
-			switch {
-			case tc.wantCarried && resp.PlanValue.ValueString() != "0C9":
-				t.Errorf("plan value = %s, want the carried 0C9", resp.PlanValue)
-			case tc.wantNotKnown && !resp.PlanValue.IsUnknown():
-				t.Errorf("plan value = %s, want unknown", resp.PlanValue)
-			}
+	apps := AppCatalogComponentSchema()["apps"].(schema.ListNestedAttribute)
+	element := types.ObjectType{AttrTypes: map[string]attr.Type{
+		"app_id":              types.StringType,
+		"maintenance_windows": types.ListType{ElemType: windowObject(t, nil).Type(context.Background())},
+	}}
+	object := func(id string) attr.Value {
+		return types.ObjectValueMust(element.AttrTypes, map[string]attr.Value{
+			"app_id":              types.StringValue(id),
+			"maintenance_windows": types.ListNull(windowObject(t, nil).Type(context.Background())),
 		})
 	}
-}
-
-func TestAppIDModifierDoesNothingOnCreate(t *testing.T) {
-	t.Parallel()
-	ctx := context.Background()
-
-	root := schema.Schema{Attributes: AppCatalogComponentSchema()}
-	req := appIDModifierRequest(t, "Slack", "Slack", types.StringUnknown(), types.StringValue("0C9"))
-	req.State = tfsdk.State{Schema: root, Raw: tftypes.NewValue(root.Type().TerraformType(ctx), nil)}
-	resp := &planmodifier.StringResponse{PlanValue: types.StringUnknown()}
-
-	useStateForUnknownWhileSiblingUnchanged("app_name").PlanModifyString(ctx, req, resp)
-	if !resp.PlanValue.IsUnknown() {
-		t.Errorf("a create has no prior id to carry, got %s", resp.PlanValue)
+	for name, ids := range map[string][]string{"distinct": {"0BC", "819"}, "repeated": {"819", "819"}} {
+		list := types.ListValueMust(element, []attr.Value{object(ids[0]), object(ids[1])})
+		resp := &validator.ListResponse{}
+		for _, v := range apps.Validators {
+			v.ValidateList(context.Background(), validator.ListRequest{Path: path.Root("apps"), ConfigValue: list}, resp)
+		}
+		if got, want := resp.Diagnostics.HasError(), name == "repeated"; got != want {
+			t.Errorf("%s: error = %v, want %v", name, got, want)
+		}
 	}
 }
 

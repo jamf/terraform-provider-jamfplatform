@@ -7,7 +7,6 @@ import (
 	"os"
 	"regexp"
 	"sort"
-	"strings"
 	"testing"
 
 	bp "github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
@@ -91,21 +90,6 @@ func TestResourceSDKMethods_MatchCRUDCalls(t *testing.T) {
 func TestResourcePrivileges_Rendered(t *testing.T) {
 	if !permissions.Renders(resourcePrivileges, "blueprints:create") {
 		t.Fatalf("resourcePrivileges did not render the blueprints privileges:\n%s", resourcePrivileges)
-	}
-}
-
-// TestAppCatalogTitlesHelper_KnownToSDKAndRendered fails if the title list read the app_catalog
-// attribute depends on has been renamed or removed in the SDK privilege registry, or no longer
-// reaches the resource description as a conditional table.
-func TestAppCatalogTitlesHelper_KnownToSDKAndRendered(t *testing.T) {
-	if missing := permissions.Missing(appCatalogTitlesHelper.Registry, appCatalogTitlesHelper.Methods...); len(missing) > 0 {
-		t.Fatalf("appCatalogTitlesHelper methods not present in pro.Privileges (SDK drift): %v", missing)
-	}
-	if !permissions.Renders(resourcePrivileges, "applications:read") {
-		t.Fatalf("resourcePrivileges did not render the conditional App Installers read:\n%s", resourcePrivileges)
-	}
-	if !strings.Contains(resourcePrivileges, "`app_catalog`") {
-		t.Fatalf("the conditional table must say when it applies:\n%s", resourcePrivileges)
 	}
 }
 

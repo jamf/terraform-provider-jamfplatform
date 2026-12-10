@@ -116,8 +116,7 @@ func requireAppCatalogFixture(t *testing.T) appCatalogFixture {
 // window the Jamf editor offers, and through the move between Immediate and Scheduled in both
 // directions.
 //
-// App ids are never written in the configuration: each app is named, and the test asserts the id the
-// provider resolved. The blueprint is left undeployed so the suite never installs software on the
+// Each app is written by its id. The blueprint is left undeployed so the suite never installs software on the
 // sandbox's enrolled computers.
 func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 	fixture := requireAppCatalogFixture(t)
@@ -146,7 +145,7 @@ func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 	}
 
 	immediate := func(app appCatalogApp) string {
-		return fmt.Sprintf(`{ app_name = %q }`, app.Name)
+		return fmt.Sprintf(`{ app_id = %q }`, app.ID)
 	}
 
 	resource.Test(t, resource.TestCase{
@@ -157,7 +156,6 @@ func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 				Config: config(immediate(chrome) + "," + immediate(slack)),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.#", "2"),
-					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.0.app_name", chrome.Name),
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.0.app_id", chrome.ID),
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.1.app_id", slack.ID),
 					resource.TestCheckNoResourceAttr(address, "component_blocks.0.app_catalog.apps.0.maintenance_windows"),
@@ -170,9 +168,9 @@ func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 			},
 			{
 				Config: config(fmt.Sprintf(`
-					{ app_name = %q },
+					{ app_id = %q },
 					{
-						app_name = %q
+						app_id = %q
 						maintenance_windows = [
 							{
 								start_time = "22:00:00"
@@ -199,8 +197,8 @@ func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 							},
 						]
 					},
-					{ app_name = %q },
-				`, firefox.Name, slack.Name, chrome.Name)),
+					{ app_id = %q },
+				`, firefox.ID, slack.ID, chrome.ID)),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.#", "3"),
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.0.app_id", firefox.ID),
@@ -219,7 +217,7 @@ func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 				ImportStateVerify: true,
 			},
 			{
-				Config: config(fmt.Sprintf(`{ app_name = %q }, { app_name = %q }`, fourth.Name, slack.Name)),
+				Config: config(fmt.Sprintf(`{ app_id = %q }, { app_id = %q }`, fourth.ID, slack.ID)),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.#", "2"),
 					resource.TestCheckResourceAttr(address, "component_blocks.0.app_catalog.apps.0.app_id", fourth.ID),
@@ -232,18 +230,17 @@ func TestAccResource_Blueprint_AppCatalog(t *testing.T) {
 }
 
 var regexpAppNotInCatalogue = regexp.MustCompile(`App is not in the\s+Jamf App Catalog`)
-var regexpAppNotFound = regexp.MustCompile(`App not found`)
 
-// TestAccResource_Blueprint_AppCatalog_RefusesAnAppAtPlan pins the two plan-time refusals: a name no
-// App Installers title carries, and a title the App Installers list offers that the Jamf App Catalog
-// does not carry. Neither reaches an apply, so no blueprint is created.
+// TestAccResource_Blueprint_AppCatalog_RefusesAnAppAtPlan pins the two plan-time refusals: an id no
+// title carries, and a title the App Installers list offers that the Jamf App Catalog does not carry.
+// Both come from the blueprints service and neither reaches an apply, so no blueprint is created.
 func TestAccResource_Blueprint_AppCatalog_RefusesAnAppAtPlan(t *testing.T) {
 	fixture := requireAppCatalogFixture(t)
 	if fixture.absent == nil {
 		t.Skip("every uniquely named App Installers title is also in the Jamf App Catalog on this environment")
 	}
 
-	config := func(appName string) string {
+	config := func(appID string) string {
 		return testBlueprintConfig(smartGroupHCL("appcatalogbad"), fmt.Sprintf(`
 			resource "jamfplatform_blueprints_blueprint" "bad" {
 				name          = "tf-acc-bp-appcatalog-bad-%s"
@@ -254,12 +251,12 @@ func TestAccResource_Blueprint_AppCatalog_RefusesAnAppAtPlan(t *testing.T) {
 					{
 						name = "Apps"
 						app_catalog = {
-							apps = [{ app_name = %q }, { app_name = %q }]
+							apps = [{ app_id = %q }, { app_id = %q }]
 						}
 					},
 				]
 			}
-		`, testhelpers.RunSuffix(), fixture.present[0].Name, appName))
+		`, testhelpers.RunSuffix(), fixture.present[0].ID, appID))
 	}
 
 	resource.Test(t, resource.TestCase{
@@ -267,14 +264,14 @@ func TestAccResource_Blueprint_AppCatalog_RefusesAnAppAtPlan(t *testing.T) {
 		CheckDestroy:             testAccCheckBlueprintResourcesDestroy(t),
 		Steps: []resource.TestStep{
 			{
-				Config:      config(fixture.absent.Name),
+				Config:      config(fixture.absent.ID),
 				PlanOnly:    true,
 				ExpectError: regexpAppNotInCatalogue,
 			},
 			{
-				Config:      config("No Such App Anywhere"),
+				Config:      config("NOSUCHAPP1"),
 				PlanOnly:    true,
-				ExpectError: regexpAppNotFound,
+				ExpectError: regexpAppNotInCatalogue,
 			},
 		},
 	})

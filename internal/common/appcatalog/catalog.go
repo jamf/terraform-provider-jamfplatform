@@ -4,12 +4,14 @@
 // Package appcatalog resolves Jamf App Catalog titles by name and checks which of them a blueprint
 // can carry.
 //
-// Two things share one list. The App Installers titles endpoint names every title the tenant can
+// Two things share one list. The App Installers titles endpoint names the titles the tenant can
 // install, and a title's id is what both the App Installer deployment and the blueprint App Catalog
-// component are keyed on. The two constructs differ in what the id is checked against. The blueprint
-// component accepts only a subset of the titles (wire-probed on the EU gateway 2026-12-09: 189 of 377
-// answered, 188 were refused with NOT_FOUND), and nothing on a title says which, so membership has to
-// be asked of the blueprints service. Membership is the one question the title list cannot answer.
+// component are keyed on. The two constructs differ in what the id is checked against, and neither set
+// contains the other. The blueprint component accepts 189 of the 377 listed titles (wire-probed on the
+// EU gateway 2026-12-09: 188 were refused with NOT_FOUND), and it accepts titles the list omits (id
+// 819, Workbrew, probed on the same gateway 2026-12-10, with no endpoint that names it). So the list
+// is a way to find an id and a name, never the authority on whether an id is valid: membership is
+// asked of the blueprints service, and a title the list does not name is ordinary.
 //
 // Matching is on the exact display name, decided here and never by the server's `titleName` filter:
 // that filter is a case-insensitive glob, so accepting its verdict would store the author's spelling,

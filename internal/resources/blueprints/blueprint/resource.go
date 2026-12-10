@@ -39,9 +39,6 @@ type BlueprintResource struct {
 	// collisions backs the plan-time name collision check. nil when the provider's
 	// name_collision_check mode is off.
 	collisions *collision.Checker
-	// titles backs the app_catalog attribute's name resolution, in both directions. It is the
-	// provider-instance snapshot of the App Installers titles, read on first use.
-	titles *providerdata.AppTitleCatalogCache
 	// appCatalog backs the plan-time check that the Jamf App Catalog carries each planned app. nil
 	// when the provider's validate_app_catalog setting is off, and a nil Prober checks nothing.
 	appCatalog *appcatalog.Prober
@@ -409,7 +406,6 @@ func (r *BlueprintResource) Configure(ctx context.Context, req resource.Configur
 	r.client = blueprints.New(pd.Client)
 	r.impact = pd.ImpactCache()
 	r.collisions = pd.CollisionChecker()
-	r.titles = providerdata.ConfigureAppTitleCatalog(pd, appcatalog.ReadTitles)
 	r.appCatalog = pd.AppCatalogProber()
 }
 
