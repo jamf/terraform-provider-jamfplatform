@@ -16,10 +16,12 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform"
+	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/aischemas"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/filesources"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
@@ -123,6 +125,10 @@ type Data struct {
 
 	appStoreMu    sync.Mutex
 	appStoreCache *AppStoreCache
+
+	appCatalogMu         sync.Mutex
+	appCatalogValidation bool
+	appCatalogProber     *appcatalog.Prober
 
 	benchmarkMu   sync.Mutex
 	benchmarkLock *BenchmarkLock
@@ -347,6 +353,36 @@ func (d *Data) appTitleCatalog(read func(context.Context, *pro.Client) ([]pro.Ap
 		d.appTitleCache = &AppTitleCatalogCache{client: pro.New(d.Client), read: read}
 	}
 	return d.appTitleCache
+}
+
+// EnableAppCatalogValidation sets whether a plan asks the blueprints service which of a blueprint's
+// App Catalog apps it accepts. Called from provider Configure with the validate_app_catalog setting,
+// which defaults to on.
+func (d *Data) EnableAppCatalogValidation(enabled bool) {
+	d.appCatalogMu.Lock()
+	defer d.appCatalogMu.Unlock()
+	d.appCatalogValidation = enabled
+}
+
+// AppCatalogProber returns the shared App Catalog membership prober, or nil when the
+// validate_app_catalog setting is off. One Prober serves every blueprint in a run, so a verdict about
+// an app is asked for once. A nil Prober checks nothing, so a resource passes the result straight on.
+// Nil-receiver-safe: the check is advisory, so a resource whose Configure never ran degrades to
+// disabled, not a panic mid-plan.
+func (d *Data) AppCatalogProber() *appcatalog.Prober {
+	if d == nil {
+		return nil
+	}
+	d.appCatalogMu.Lock()
+	defer d.appCatalogMu.Unlock()
+
+	if !d.appCatalogValidation {
+		return nil
+	}
+	if d.appCatalogProber == nil {
+		d.appCatalogProber = appcatalog.NewProber(blueprints.New(d.Client))
+	}
+	return d.appCatalogProber
 }
 
 // EnableImpactAlerts turns on plan-time impact alerts for this provider

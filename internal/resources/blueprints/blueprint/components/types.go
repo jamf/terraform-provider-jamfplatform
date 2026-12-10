@@ -7,6 +7,8 @@ import (
 	"encoding/json"
 
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
+
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 )
 
 // ComponentConverter interface defines methods that typed components should implement
@@ -39,4 +41,5 @@ var CommonComponentRegistries = []ComponentRegistry{
 	{blueprints.SoftwareUpdateSettingsComponentIdentifierComJamfDdmSoftwareUpdateSettings, "Software Update Settings"},
 	{blueprints.ConfigurationProfileIdentifierComJamfDdmConfigurationProfile, "Legacy Payloads"},
 	{"com.jamf.ai-governance", "AI Governance"},
+	{appcatalog.ComponentIdentifier, "Jamf App Catalog"},
 }

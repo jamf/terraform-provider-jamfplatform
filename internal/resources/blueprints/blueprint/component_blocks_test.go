@@ -279,6 +279,12 @@ func typedComponentCases() []typedComponentCase {
 			populated:       func(b ComponentBlockModel) bool { return b.AIGovernance != nil && len(b.AIGovernance.Policies) == 1 },
 		},
 		{
+			identifier:      "com.jamf.alme",
+			schemaAttribute: "app_catalog",
+			configuration:   json.RawMessage(`{"apps":[{"appId":"0BC"}]}`),
+			populated:       func(b ComponentBlockModel) bool { return b.AppCatalog != nil && len(b.AppCatalog.Apps) == 1 },
+		},
+		{
 			// A declaration list is the component's whole content, so an empty object would leave
 			// the attribute looking unpopulated the same way AI Governance would.
 			identifier:      "com.jamf.ddm-strict",
@@ -542,6 +548,7 @@ func blockWithEveryTypedAttribute() ComponentBlockModel {
 	return ComponentBlockModel{
 		Name:                      types.StringValue("Every attribute"),
 		AIGovernance:              &components.AIGovernanceComponent{},
+		AppCatalog:                &components.AppCatalogComponent{},
 		AppleDeclarations:         []AppleDeclarationModel{appleDeclaration("com.apple.configuration.passcode.settings", `{"RequireAlphanumericPasscode":true}`)},
 		AudioAccessorySettings:    &components.AudioAccessorySettingsComponent{},
 		CustomDeclarations:        &components.CustomDeclarationsComponent{},

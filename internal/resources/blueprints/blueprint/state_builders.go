@@ -16,6 +16,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/resources/blueprints/blueprint/components"
 )
@@ -174,6 +175,10 @@ func updateStronglyTypedComponentsFromAPI(diags *diag.Diagnostics, block *Compon
 	})
 
 	block.AIGovernance = buildTypedComponent[components.AIGovernanceComponent](diags, apiComponentsByID, rawIdentifiers, "com.jamf.ai-governance", func(raw json.RawMessage, target *components.AIGovernanceComponent) error {
+		return target.FromRawConfiguration(raw)
+	})
+
+	block.AppCatalog = buildTypedComponent[components.AppCatalogComponent](diags, apiComponentsByID, rawIdentifiers, appcatalog.ComponentIdentifier, func(raw json.RawMessage, target *components.AppCatalogComponent) error {
 		return target.FromRawConfiguration(raw)
 	})
 

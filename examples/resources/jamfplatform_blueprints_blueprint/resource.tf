@@ -264,6 +264,54 @@ resource "jamfplatform_blueprints_blueprint" "ai_governance" {
   ]
 }
 
+# Install and keep up to date Jamf App Catalog apps. An app is named by its
+# ID. The jamfplatform_pro_app_installer_titles data source lists the ID of most
+# titles, and the App Catalog guide shows how to find the ID of one it omits.
+# Omit maintenance_windows for "Immediate": the computer updates as soon as a
+# new version is available. Declare windows for "Scheduled". The plan reports
+# an ID the catalog lacks.
+resource "jamfplatform_blueprints_blueprint" "apps" {
+  name          = "Managed apps"
+  deployed      = true
+  device_groups = [jamfplatform_device_group.engineering_macs.id]
+
+  component_blocks = [
+    {
+      name = "Apps"
+      app_catalog = {
+        apps = [
+          { app_id = "0BC" }, # Google Chrome
+          {
+            app_id = "0C9" # Slack
+            maintenance_windows = [
+              {
+                # Saturdays and Sundays, 22:00 to 06:00 the next day, on every computer's own clock.
+                start_time = "22:00:00"
+                end_time   = "06:00:00"
+                recurrence = "weekly"
+                week_days  = ["saturday", "sunday"]
+                start_date = "2026-12-10"
+
+                repeat_every_weeks = 1
+              },
+              {
+                # The 1st and 15th, 09:00 to 17:00 New York time, until the end of June.
+                start_time = "09:00:00"
+                end_time   = "17:00:00"
+                time_zone  = "America/New_York"
+                recurrence = "monthly"
+                month_days = [1, 15]
+                start_date = "2026-12-10"
+                end_date   = "2027-06-30"
+              },
+            ]
+          },
+        ]
+      }
+    },
+  ]
+}
+
 # "All Declarations" in the Jamf Pro blueprint editor. Payloads are checked against Apple's
 # schemas during `plan`, because Jamf accepts an unrecognised key and then discards it.
 resource "jamfplatform_blueprints_blueprint" "apple_declarations" {

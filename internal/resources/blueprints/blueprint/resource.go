@@ -23,6 +23,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/blueprints"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/impact"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
@@ -38,6 +39,9 @@ type BlueprintResource struct {
 	// collisions backs the plan-time name collision check. nil when the provider's
 	// name_collision_check mode is off.
 	collisions *collision.Checker
+	// appCatalog backs the plan-time check that the Jamf App Catalog carries each planned app. nil
+	// when the provider's validate_app_catalog setting is off, and a nil Prober checks nothing.
+	appCatalog *appcatalog.Prober
 }
 
 // Ensure provider defined types fully satisfy framework interfaces.
@@ -352,6 +356,14 @@ func componentBlockAttributes() map[string]schema.Attribute {
 		Attributes: components.AIGovernanceComponentSchema(),
 	}
 
+	attributes["app_catalog"] = schema.SingleNestedAttribute{
+		MarkdownDescription: "Jamf App Catalog component. Installs and keeps up to date the apps it lists on the devices this " +
+			"blueprint targets, immediately or during maintenance windows. See the " +
+			"[App Catalog guide](../guides/blueprint-app-catalog).",
+		Optional:   true,
+		Attributes: components.AppCatalogComponentSchema(),
+	}
+
 	maps.Copy(attributes, sharedComponentAttributes())
 
 	return attributes
@@ -394,6 +406,7 @@ func (r *BlueprintResource) Configure(ctx context.Context, req resource.Configur
 	r.client = blueprints.New(pd.Client)
 	r.impact = pd.ImpactCache()
 	r.collisions = pd.CollisionChecker()
+	r.appCatalog = pd.AppCatalogProber()
 }
 
 // ModifyPlan marks the server-managed `updated` and `deployment_state`
@@ -415,6 +428,7 @@ func (r *BlueprintResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	// impact alert even though neither needs the unknown-marking that follows.
 	r.reportDeviceGroupImpact(ctx, req, resp)
 	r.reportNameCollision(ctx, req, resp)
+	r.validateAppCatalog(ctx, req, resp)
 
 	if !req.Plan.Raw.IsNull() {
 		resp.Diagnostics.Append(uncheckedPayloadWarnings(ctx, req.Config)...)

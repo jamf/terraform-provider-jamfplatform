@@ -292,6 +292,54 @@ resource "jamfplatform_blueprints_blueprint" "ai_governance" {
   ]
 }
 
+# Install and keep up to date Jamf App Catalog apps. An app is named by its
+# ID. The jamfplatform_pro_app_installer_titles data source lists the ID of most
+# titles, and the App Catalog guide shows how to find the ID of one it omits.
+# Omit maintenance_windows for "Immediate": the computer updates as soon as a
+# new version is available. Declare windows for "Scheduled". The plan reports
+# an ID the catalog lacks.
+resource "jamfplatform_blueprints_blueprint" "apps" {
+  name          = "Managed apps"
+  deployed      = true
+  device_groups = [jamfplatform_device_group.engineering_macs.id]
+
+  component_blocks = [
+    {
+      name = "Apps"
+      app_catalog = {
+        apps = [
+          { app_id = "0BC" }, # Google Chrome
+          {
+            app_id = "0C9" # Slack
+            maintenance_windows = [
+              {
+                # Saturdays and Sundays, 22:00 to 06:00 the next day, on every computer's own clock.
+                start_time = "22:00:00"
+                end_time   = "06:00:00"
+                recurrence = "weekly"
+                week_days  = ["saturday", "sunday"]
+                start_date = "2026-12-10"
+
+                repeat_every_weeks = 1
+              },
+              {
+                # The 1st and 15th, 09:00 to 17:00 New York time, until the end of June.
+                start_time = "09:00:00"
+                end_time   = "17:00:00"
+                time_zone  = "America/New_York"
+                recurrence = "monthly"
+                month_days = [1, 15]
+                start_date = "2026-12-10"
+                end_date   = "2027-06-30"
+              },
+            ]
+          },
+        ]
+      }
+    },
+  ]
+}
+
 # "All Declarations" in the Jamf Pro blueprint editor. Payloads are checked against Apple's
 # schemas during `plan`, because Jamf accepts an unrecognised key and then discards it.
 resource "jamfplatform_blueprints_blueprint" "apple_declarations" {
@@ -505,6 +553,7 @@ Optional:
 
 - `activation_conditions` (String) Optional activation condition expression that further restricts which scoped devices this block applies to; when omitted, this block applies to every device in the targeted device groups. See the [Activation Condition Expression Reference](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide/Activation_Condition_Expression_Reference) for the syntax; the easiest way to author one is to build the rule in the **Activation conditions** editor in the Jamf UI, switch to the **Text** view, and copy the expression here. Device groups are referenced by Platform UUID, so ordinary interpolation keeps a condition in sync with a managed group, e.g. `"ANY @property(jamf.device.groups) IN {'${jamfplatform_device_group.example.id}'}"`.
 - `ai_governance` (Attributes) AI Governance component. Delivers published AI policy versions, such as managed Claude Code or OpenAI Codex settings, to the devices this blueprint targets. See the [AI Governance policies guide](../guides/ai-governance-policies). (see [below for nested schema](#nestedatt--component_blocks--ai_governance))
+- `app_catalog` (Attributes) Jamf App Catalog component. Installs and keeps up to date the apps it lists on the devices this blueprint targets, immediately or during maintenance windows. See the [App Catalog guide](../guides/blueprint-app-catalog). (see [below for nested schema](#nestedatt--component_blocks--app_catalog))
 - `apple_declarations` (Attributes List) **"All Declarations"** in the Jamf Pro blueprint editor. Delivers any Apple declarative device management declaration, and the provider checks each payload against Apple's published schemas during `plan`. Prefer this over `custom_declarations`: Jamf Pro renders these as typed forms generated from Apple's schemas, where a custom declaration is an opaque JSON blob. Ordered: a payload may reference another declaration in this list with `$PAYLOAD_n`, where `n` is the referenced declaration's 1-based position. (see [below for nested schema](#nestedatt--component_blocks--apple_declarations))
 - `audio_accessory_settings` (Attributes) Audio accessory settings component for managing temporary pairing and unpairing policies. (see [below for nested schema](#nestedatt--component_blocks--audio_accessory_settings))
 - `custom_declarations` (Attributes) **"Custom Declarations"** in the Jamf Pro blueprint editor. Manages custom declarative device management declarations with system or user channel types. Prefer `apple_declarations`, which delivers the same declarations and renders them as typed forms in Jamf Pro. (see [below for nested schema](#nestedatt--component_blocks--custom_declarations))
@@ -536,6 +585,45 @@ Required:
 
 - `policy_id` (String) ID of the AI policy to deliver: the `id` of a `jamfplatform_ai_governance_policy`.
 - `version` (Number) Which published version of the policy to deliver. A blueprint pins a version rather than tracking the policy, so this is normally the policy's `published_version`. The version must already be published: an unpublished policy cannot be delivered.
+
+
+
+<a id="nestedatt--component_blocks--app_catalog"></a>
+### Nested Schema for `component_blocks.app_catalog`
+
+Required:
+
+- `apps` (Attributes List) The apps to install and keep up to date, one to 40. An app appears at most once. See Jamf's [App Catalog app management limitations](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide/Jamf_App_Catalog_App_Management_Limitations) for requirements. (see [below for nested schema](#nestedatt--component_blocks--app_catalog--apps))
+
+<a id="nestedatt--component_blocks--app_catalog--apps"></a>
+### Nested Schema for `component_blocks.app_catalog.apps`
+
+Required:
+
+- `app_id` (String) ID of the app in the Jamf App Catalog, case-sensitive, for example `819`. The `jamfplatform_pro_app_installer_titles` data source lists the ID of most titles. The [App Catalog guide](../guides/blueprint-app-catalog) shows how to find the ID of an app that list omits.
+
+Optional:
+
+- `maintenance_windows` (Attributes List) **"Maintenance windows"**. When a computer may install or update the app. Omit it for **Immediate**. Declare windows for **Scheduled**. See Jamf's [Blueprints configuration guide](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide) for how each behaves. Up to 10 windows. (see [below for nested schema](#nestedatt--component_blocks--app_catalog--apps--maintenance_windows))
+
+<a id="nestedatt--component_blocks--app_catalog--apps--maintenance_windows"></a>
+### Nested Schema for `component_blocks.app_catalog.apps.maintenance_windows`
+
+Required:
+
+- `end_time` (String) **"End time"**. Time the window closes, as `HH:mm:ss`. An end time earlier than `start_time` closes the window the next day, which is how an overnight window is written.
+- `recurrence` (String) **"Recurrence"**. How often the window reopens: `daily`, `weekly`, `monthly`. `weekly` needs `repeat_every_weeks` and `week_days`. `monthly` needs `month_days`. `daily` takes neither.
+- `start_date` (String) **"Schedule start"**. First date the window is active, as `YYYY-MM-DD`.
+- `start_time` (String) **"Start time"**. Time the window opens, as `HH:mm:ss` on a 24-hour clock, for example `22:00:00`.
+
+Optional:
+
+- `end_date` (String) **"Schedule end"**. Last date the window is active, as `YYYY-MM-DD`, on or after `start_date`. Omit it for a window with no end.
+- `month_days` (Set of Number) **"Month days"**. Days of the month the window opens, from 1 to 31. Required when `recurrence` is `monthly`, and not allowed otherwise.
+- `repeat_every_weeks` (Number) **"Frequency"**. Weeks between occurrences, from 1 to 4. `1` is every week and `2` every other week. Required when `recurrence` is `weekly`, and not allowed otherwise.
+- `time_zone` (String) **"Time zone"**. IANA time zone name for `start_time` and `end_time`, for example `Europe/London`. Every computer then opens the window at the same moment, worked out from its own clock and time zone setting. Omit it for **Local computer time**, where each computer uses its own clock, which suits computers spread across regions.
+- `week_days` (Set of String) **"On days"**. Days of the week the window opens: `monday`, `tuesday`, `wednesday`, `thursday`, `friday`, `saturday`, `sunday`. Required when `recurrence` is `weekly`, and not allowed otherwise.
+
 
 
 

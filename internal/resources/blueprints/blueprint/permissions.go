@@ -28,6 +28,9 @@ var resourceSDKMethods = []string{
 
 // resourcePrivileges is the rendered "Required Jamf permissions" Markdown
 // section for the blueprint resource, appended to its MarkdownDescription.
+//
+// The validate_app_catalog check uses CreateBlueprint and DeleteBlueprint, which the resource already
+// holds.
 var resourcePrivileges = permissions.Section(bp.Privileges, resourceSDKMethods...)
 
 // dataSourceSDKMethods lists the SDK methods the blueprint data source's Read

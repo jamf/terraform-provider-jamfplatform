@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/appcatalog"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
 
@@ -104,17 +105,5 @@ func resolveAppTitleID(ctx context.Context, resolver titleCatalog, name string) 
 // title withdrawn from the catalog cannot be named, and the caller already treats
 // that as "keep what state has" outside import.
 func titleNameForID(ctx context.Context, catalog titleCatalog, id string) (string, bool) {
-	if catalog == nil || id == "" {
-		return "", false
-	}
-	titles, err := catalog.Titles(ctx)
-	if err != nil {
-		return "", false
-	}
-	for _, t := range titles {
-		if t.ID == id {
-			return t.TitleName, true
-		}
-	}
-	return "", false
+	return appcatalog.TitleNameForID(ctx, catalog, id)
 }

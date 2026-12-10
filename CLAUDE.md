@@ -63,6 +63,7 @@ internal/
 │   ├── accounttenant/ # Tenant-list lookups shared by the platform environment resource and assign_tenants action
 │   ├── actiontimeouts/ # Context deadline + `timeouts` attribute for every action
 │   ├── aischemas/     # Vendor JSON Schema fetch/cache/validate for AI Governance policy settings
+│   ├── appcatalog/    # App Installers title name↔id resolution (exact match, used by `app_installer`) and the sentinel membership probe the blueprint `app_catalog` component validates ids with
 │   ├── availabletitles/ # Shared patch available-titles lookup (patch_external_source, patch_internal_source)
 │   ├── collision/     # Plan-time name collision check (create or rename onto an existing object)
 │   ├── computertarget/ # Resolves a Jamf Pro computer id from the serial / management-id / udid selector of device-targeting actions
