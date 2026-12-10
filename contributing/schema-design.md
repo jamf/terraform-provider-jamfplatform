@@ -410,3 +410,12 @@ When a resource references an object in a catalog the server publishes and the u
 - **Plan-time name validation is appropriate here**, unlike for a sibling resource, because a server catalog is never created in the same apply. Check best-effort against a live list or `GET`: warn on a transport error, error on a genuine miss, skip null and unknown. Reference: `validateAppStoreLocale` in `internal/resources/pro/app_request_settings/validators.go`.
 
 Reference: `jamfplatform_pro_app_installer.app_title_name` → Computed `app_title_id`, resolved by `internal/resources/pro/app_installer/name_lookup.go`.
+
+**A catalog the list cannot fully enumerate: key on the ID.** Everything above assumes the list the resolver reads holds every object the server accepts. When it does not, a name cannot be the key, because an object the list omits has no name to author. The Jamf App Catalog is this case: the blueprint `app_catalog` component accepts titles the App Installers titles list omits, and no endpoint names them (wire-probed 2026-12-10).
+
+- `<thing>_id` is `Required`, with a validator that refuses empty and whitespace-bearing values. Do not add a `<thing>_name` attribute: nothing the server returns names the object, and a name read from the list is a convenience that is null for exactly the objects the list omits.
+- **The server is the authority on validity**, not the list. Plan asks the service whether it holds each ID (`appcatalog.Prober` for the App Catalog) and reports a miss on the id attribute.
+- **Uniqueness is on the ID** (`UniqueStringFieldList("<thing>_id")`).
+- Document how to find an ID the list omits, with a command that has been run against a tenant.
+
+Reference: `app_catalog` in `internal/resources/blueprints/blueprint/components/app_catalog.go` and `app_catalog.go`.

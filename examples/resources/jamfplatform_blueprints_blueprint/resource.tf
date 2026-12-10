@@ -264,10 +264,12 @@ resource "jamfplatform_blueprints_blueprint" "ai_governance" {
   ]
 }
 
-# Install and keep up to date Jamf App Catalog apps. An app is named as the
-# catalog lists it and the provider finds its ID. Omit maintenance_windows for
-# "Immediate": the computer updates as soon as a new version is available.
-# Declare windows for "Scheduled". The plan reports a name the catalog lacks.
+# Install and keep up to date Jamf App Catalog apps. An app is named by its
+# ID. The jamfplatform_pro_app_installer_titles data source lists the ID of most
+# titles, and the App Catalog guide shows how to find the ID of one it omits.
+# Omit maintenance_windows for "Immediate": the computer updates as soon as a
+# new version is available. Declare windows for "Scheduled". The plan reports
+# an ID the catalog lacks.
 resource "jamfplatform_blueprints_blueprint" "apps" {
   name          = "Managed apps"
   deployed      = true
@@ -278,9 +280,9 @@ resource "jamfplatform_blueprints_blueprint" "apps" {
       name = "Apps"
       app_catalog = {
         apps = [
-          { app_name = "Google Chrome" },
+          { app_id = "0BC" }, # Google Chrome
           {
-            app_name = "Slack"
+            app_id = "0C9" # Slack
             maintenance_windows = [
               {
                 # Saturdays and Sundays, 22:00 to 06:00 the next day, on every computer's own clock.

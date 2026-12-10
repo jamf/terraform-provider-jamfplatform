@@ -9,11 +9,6 @@ description: |-
   | Category | Permission | Actions | API capability |
   |---|---|---|---|
   | Deployment | Blueprints | Create, Read, Update, Delete, Deploy | `blueprints` |
-  Conditional permissions
-  Also grant these when a component block declares app_catalog:
-  | Category | Permission | Actions | API capability |
-  |---|---|---|---|
-  | App lifecycle management | Apps | Read | `applications` |
 ---
 
 # jamfplatform_blueprints_blueprint (Resource)
@@ -27,14 +22,6 @@ Jamf lists this under **Platform environment** scope. You choose an integration'
 | Category | Permission | Actions | API capability |
 |---|---|---|---|
 | Deployment | Blueprints | Create, Read, Update, Delete, Deploy | `blueprints` |
-
-**Conditional permissions**
-
-Also grant these when a component block declares `app_catalog`:
-
-| Category | Permission | Actions | API capability |
-|---|---|---|---|
-| App lifecycle management | Apps | Read | `applications` |
 
 ## Example Usage
 
@@ -305,10 +292,12 @@ resource "jamfplatform_blueprints_blueprint" "ai_governance" {
   ]
 }
 
-# Install and keep up to date Jamf App Catalog apps. An app is named as the
-# catalog lists it and the provider finds its ID. Omit maintenance_windows for
-# "Immediate": the computer updates as soon as a new version is available.
-# Declare windows for "Scheduled". The plan reports a name the catalog lacks.
+# Install and keep up to date Jamf App Catalog apps. An app is named by its
+# ID. The jamfplatform_pro_app_installer_titles data source lists the ID of most
+# titles, and the App Catalog guide shows how to find the ID of one it omits.
+# Omit maintenance_windows for "Immediate": the computer updates as soon as a
+# new version is available. Declare windows for "Scheduled". The plan reports
+# an ID the catalog lacks.
 resource "jamfplatform_blueprints_blueprint" "apps" {
   name          = "Managed apps"
   deployed      = true
@@ -319,9 +308,9 @@ resource "jamfplatform_blueprints_blueprint" "apps" {
       name = "Apps"
       app_catalog = {
         apps = [
-          { app_name = "Google Chrome" },
+          { app_id = "0BC" }, # Google Chrome
           {
-            app_name = "Slack"
+            app_id = "0C9" # Slack
             maintenance_windows = [
               {
                 # Saturdays and Sundays, 22:00 to 06:00 the next day, on every computer's own clock.
@@ -604,22 +593,18 @@ Required:
 
 Required:
 
-- `apps` (Attributes List) The apps to install and keep up to date, one to 40. An app appears at most once. Computers need macOS 14 or later. When the blueprint's scope includes a computer on macOS 26.1 or earlier, list only one app per blueprint. (see [below for nested schema](#nestedatt--component_blocks--app_catalog--apps))
+- `apps` (Attributes List) The apps to install and keep up to date, one to 40. An app appears at most once. See Jamf's [App Catalog app management limitations](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide/Jamf_App_Catalog_App_Management_Limitations) for requirements. (see [below for nested schema](#nestedatt--component_blocks--app_catalog--apps))
 
 <a id="nestedatt--component_blocks--app_catalog--apps"></a>
 ### Nested Schema for `component_blocks.app_catalog.apps`
 
 Required:
 
-- `app_name` (String) Name of the app as the Jamf App Catalog lists it, for example `Google Chrome`. The match is exact, including case. Not every title Jamf Pro offers for App Installers is in the Jamf App Catalog, and a plan reports one that is not.
+- `app_id` (String) ID of the app in the Jamf App Catalog, case-sensitive, for example `819`. The `jamfplatform_pro_app_installer_titles` data source lists the ID of most titles. The [App Catalog guide](../guides/blueprint-app-catalog) shows how to find the ID of an app that list omits.
 
 Optional:
 
-- `maintenance_windows` (Attributes List) **"Maintenance windows"**. When a computer may install or update the app. Omit it for **Immediate**: the computer starts downloading as soon as a new version is available. Declare windows for **Scheduled**: downloads start only while a window is open, after a random delay of up to 15 minutes per computer. A window gates the start of a download, not the install: an app that is open installs once the user quits it, even after the window closes. Up to 10 windows. (see [below for nested schema](#nestedatt--component_blocks--app_catalog--apps--maintenance_windows))
-
-Read-Only:
-
-- `app_id` (String) ID of the app in the Jamf App Catalog. Resolved from `app_name`.
+- `maintenance_windows` (Attributes List) **"Maintenance windows"**. When a computer may install or update the app. Omit it for **Immediate**. Declare windows for **Scheduled**. See Jamf's [Blueprints configuration guide](https://learn.jamf.com/r/en-US/jamf-pro-blueprints-configuration-guide) for how each behaves. Up to 10 windows. (see [below for nested schema](#nestedatt--component_blocks--app_catalog--apps--maintenance_windows))
 
 <a id="nestedatt--component_blocks--app_catalog--apps--maintenance_windows"></a>
 ### Nested Schema for `component_blocks.app_catalog.apps.maintenance_windows`
@@ -633,7 +618,7 @@ Required:
 
 Optional:
 
-- `end_date` (String) **"Schedule end"**. Last date the window is active, as `YYYY-MM-DD`, on or after `start_date`. Omit it for a window with no end. After the end date the app receives no updates until the schedule changes.
+- `end_date` (String) **"Schedule end"**. Last date the window is active, as `YYYY-MM-DD`, on or after `start_date`. Omit it for a window with no end.
 - `month_days` (Set of Number) **"Month days"**. Days of the month the window opens, from 1 to 31. Required when `recurrence` is `monthly`, and not allowed otherwise.
 - `repeat_every_weeks` (Number) **"Frequency"**. Weeks between occurrences, from 1 to 4. `1` is every week and `2` every other week. Required when `recurrence` is `weekly`, and not allowed otherwise.
 - `time_zone` (String) **"Time zone"**. IANA time zone name for `start_time` and `end_time`, for example `Europe/London`. Every computer then opens the window at the same moment, worked out from its own clock and time zone setting. Omit it for **Local computer time**, where each computer uses its own clock, which suits computers spread across regions.
