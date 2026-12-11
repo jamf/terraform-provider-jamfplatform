@@ -27,16 +27,18 @@ var sdkClientCallRe = regexp.MustCompile(`\b\w*[Cc]lient\.([A-Za-z0-9]+)\(`)
 // (e.g. ResolveDeviceEnrollmentV1ByName) that the SDK privilege registry does
 // not carry, so the comparison reflects exactly the privilege-bearing calls a
 // construct makes.
-func calledSDKMethods(t *testing.T, filename string, reg permissions.Registry) map[string]bool {
+func calledSDKMethods(t *testing.T, filenames []string, reg permissions.Registry) map[string]bool {
 	t.Helper()
-	src, err := os.ReadFile(filename)
-	if err != nil {
-		t.Fatalf("reading %s: %v", filename, err)
-	}
 	called := map[string]bool{}
-	for _, m := range sdkClientCallRe.FindAllStringSubmatch(string(src), -1) {
-		if _, ok := reg[m[1]]; ok {
-			called[m[1]] = true
+	for _, filename := range filenames {
+		src, err := os.ReadFile(filename)
+		if err != nil {
+			t.Fatalf("reading %s: %v", filename, err)
+		}
+		for _, m := range sdkClientCallRe.FindAllStringSubmatch(string(src), -1) {
+			if _, ok := reg[m[1]]; ok {
+				called[m[1]] = true
+			}
 		}
 	}
 	return called
@@ -44,9 +46,9 @@ func calledSDKMethods(t *testing.T, filename string, reg permissions.Registry) m
 
 // assertDeclaredMatchesCalled fails if the source file calls a registry-known
 // SDK method not declared, or declares one it does not call.
-func assertDeclaredMatchesCalled(t *testing.T, filename string, reg permissions.Registry, declaredMethods []string) {
+func assertDeclaredMatchesCalled(t *testing.T, filenames []string, reg permissions.Registry, declaredMethods []string) {
 	t.Helper()
-	called := calledSDKMethods(t, filename, reg)
+	called := calledSDKMethods(t, filenames, reg)
 	declared := map[string]bool{}
 	for _, m := range declaredMethods {
 		declared[m] = true
@@ -67,10 +69,10 @@ func assertDeclaredMatchesCalled(t *testing.T, filename string, reg permissions.
 	sort.Strings(uncalled)
 
 	if len(undeclared) > 0 {
-		t.Errorf("%s calls SDK methods missing from the declared list: %v", filename, undeclared)
+		t.Errorf("%v calls SDK methods missing from the declared list: %v", filenames, undeclared)
 	}
 	if len(uncalled) > 0 {
-		t.Errorf("declared list contains methods %s does not call: %v", filename, uncalled)
+		t.Errorf("declared list contains methods %v does not call: %v", filenames, uncalled)
 	}
 }
 
@@ -85,7 +87,7 @@ func TestResourceSDKMethods_KnownToSDK(t *testing.T) {
 // TestResourceSDKMethods_MatchCRUDCalls keeps the resource privilege table
 // honest as crud.go changes.
 func TestResourceSDKMethods_MatchCRUDCalls(t *testing.T) {
-	assertDeclaredMatchesCalled(t, "crud.go", pro.Privileges, resourceSDKMethods)
+	assertDeclaredMatchesCalled(t, []string{"crud.go", "validators.go"}, pro.Privileges, resourceSDKMethods)
 }
 
 // TestResourcePrivileges_Rendered guards that the table actually rendered into
@@ -107,7 +109,7 @@ func TestDataSourceSDKMethods_KnownToSDK(t *testing.T) {
 // TestDataSourceSDKMethods_MatchReadCalls keeps the data source privilege table
 // honest as data_source.go changes.
 func TestDataSourceSDKMethods_MatchReadCalls(t *testing.T) {
-	assertDeclaredMatchesCalled(t, "data_source.go", pro.Privileges, dataSourceSDKMethods)
+	assertDeclaredMatchesCalled(t, []string{"data_source.go"}, pro.Privileges, dataSourceSDKMethods)
 }
 
 // TestDataSourcePrivileges_Rendered guards that the table actually rendered into
@@ -129,7 +131,7 @@ func TestListResourceSDKMethods_KnownToSDK(t *testing.T) {
 // TestListResourceSDKMethods_MatchListCalls keeps the list resource privilege
 // table honest as list_resource.go changes.
 func TestListResourceSDKMethods_MatchListCalls(t *testing.T) {
-	assertDeclaredMatchesCalled(t, "list_resource.go", pro.Privileges, listResourceSDKMethods)
+	assertDeclaredMatchesCalled(t, []string{"list_resource.go"}, pro.Privileges, listResourceSDKMethods)
 }
 
 // TestListResourcePrivileges_Rendered guards that the table actually rendered

@@ -7,7 +7,10 @@ package automated_device_enrollment_test
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
+	"os"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -49,8 +52,8 @@ func testAccCheckAutomatedDeviceEnrollmentDestroy(t *testing.T) resource.TestChe
 // TestAccResource_ProAutomatedDeviceEnrollment_Basic exercises Create +
 // Update (with token rotation via wo_version bump) against a real Jamf Pro
 // tenant. The test is skipped unless the JAMFPLATFORM_ACC_PRO_DEP_TOKEN env var is
-// set with a base64-encoded `.p7m` server token downloaded from Apple
-// Business Manager / Apple School Manager. Tokens MUST come from env — never
+// set with the base64 encoding of a `.p7m` server token downloaded from Apple
+// School Manager / Apple Business. Tokens MUST come from env — never
 // commit token material to fixtures.
 //
 // The last three steps cover issue #608. An import block whose configuration
@@ -124,6 +127,69 @@ func TestAccResource_ProAutomatedDeviceEnrollment_Basic(t *testing.T) {
 					resource.TestCheckResourceAttr(addr, "name", nameUpdated),
 					resource.TestCheckNoResourceAttr(addr, "server_token_wo_version"),
 				),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProAutomatedDeviceEnrollment_RawToken creates an instance
+// from the raw contents of the `.p7m` file, the form `file()` supplies, and
+// expects the plan after apply to be empty. The environment variable holds the
+// base64 encoding, so the test decodes it to get the raw file.
+func TestAccResource_ProAutomatedDeviceEnrollment_RawToken(t *testing.T) {
+	encoded := testhelpers.AccEnv(adeTokenEnvVar)
+	if encoded == "" {
+		t.Skipf("%s not set; skipping ADE acceptance test", adeTokenEnvVar)
+	}
+	raw, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil {
+		t.Skipf("%s is not base64; skipping the raw token test", adeTokenEnvVar)
+	}
+
+	testhelpers.AccPreCheck(t)
+	name := "tf-acc-pro-ade-raw-" + testhelpers.RunSuffix()
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckAutomatedDeviceEnrollmentDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+					resource "jamfplatform_pro_automated_device_enrollment" "test" {
+						name                    = %q
+						server_token            = %q
+						server_token_wo_version = 1
+					}
+				`, name, string(raw)),
+				Check: resource.TestCheckResourceAttrSet("jamfplatform_pro_automated_device_enrollment.test", "id"),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProAutomatedDeviceEnrollment_TokenForAnotherTenant pins the
+// plan-time refusal of a token encrypted to a certificate other than this
+// tenant's. The fixture is synthetic, encrypted to a throwaway certificate, so
+// it can never be this tenant's and needs no real token.
+func TestAccResource_ProAutomatedDeviceEnrollment_TokenForAnotherTenant(t *testing.T) {
+	token, err := os.ReadFile("testdata/token.p7m")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	testhelpers.AccPreCheck(t)
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: fmt.Sprintf(`
+					resource "jamfplatform_pro_automated_device_enrollment" "test" {
+						name                    = "tf-acc-pro-ade-wrong-tenant"
+						server_token            = %q
+						server_token_wo_version = 1
+					}
+				`, string(token)),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`different\s+Jamf\s+Pro\s+tenant`),
 			},
 		},
 	})

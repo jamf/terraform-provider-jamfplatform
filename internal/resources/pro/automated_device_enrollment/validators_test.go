@@ -5,6 +5,7 @@ package automated_device_enrollment
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -17,8 +18,16 @@ import (
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
+func fixture(name string) string {
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
 var (
-	tokenSet       = tftypes.NewValue(tftypes.String, "dG9rZW4=")
+	tokenSet       = tftypes.NewValue(tftypes.String, fixture("token.p7m"))
 	tokenNull      = tftypes.NewValue(tftypes.String, nil)
 	tokenUnknown   = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
 	versionSet     = tftypes.NewValue(tftypes.Number, 2)
