@@ -8,6 +8,7 @@ package location_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-testing/helper/resource"
@@ -50,8 +51,8 @@ func testAccCheckVolumePurchasingLocationDestroy(t *testing.T) resource.TestChec
 // TestAccResource_ProVolumePurchasingLocation_Basic exercises Create + Update
 // (with token rotation via wo_version bump) against a real Jamf Pro tenant.
 // The test is skipped unless JAMFPLATFORM_ACC_PRO_VPP_TOKEN is set with the base64
-// contents of a `.vpptoken` downloaded from Apple Business Manager / Apple
-// School Manager. Tokens MUST come from env — never commit token material to
+// contents of a `.vpptoken` downloaded from Apple School Manager or Apple
+// Business. Tokens MUST come from env — never commit token material to
 // fixtures.
 //
 // The last three steps cover issue #608. An import block whose configuration
@@ -127,6 +128,53 @@ func TestAccResource_ProVolumePurchasingLocation_Basic(t *testing.T) {
 					resource.TestCheckResourceAttr(addr, "name", nameUpdated),
 					resource.TestCheckNoResourceAttr(addr, "service_token_wo_version"),
 				),
+			},
+		},
+	})
+}
+
+// TestAccResource_ProVolumePurchasingLocation_RejectedTokens pins that a service
+// token with the wrong shape, or one that says it has expired, fails at plan.
+// Every token is synthetic and nothing reaches Jamf Pro: the create is refused
+// before the apply. The expired case is the one the live tenant cannot be made
+// to produce, because Jamf Pro ignores the date and only Apple enforces it.
+func TestAccResource_ProVolumePurchasingLocation_RejectedTokens(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	suffix := testhelpers.RunSuffix()
+	cfg := func(token string) string {
+		return fmt.Sprintf(`
+			resource "jamfplatform_pro_volume_purchasing_location" "test" {
+				name                     = "tf-acc-pro-vpp-rejected-%s"
+				service_token            = %s
+				service_token_wo_version = 1
+			}
+		`, suffix, token)
+	}
+	const expiredFile = `{"expDate":"2020-01-01T00:00:00+0000","token":"synthetic","orgName":"Example Org"}`
+	const currentFile = `{"expDate":"2099-01-01T00:00:00+0000","token":"synthetic","orgName":"Example Org"}`
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config:      cfg(`"not a token"`),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)Invalid\s+service\s+token.*not\s+base64`),
+			},
+			{
+				Config:             cfg(fmt.Sprintf("base64encode(%q)", currentFile)),
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config:      cfg(fmt.Sprintf("base64encode(base64encode(%q))", currentFile)),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`(?s)Invalid\s+service\s+token.*twice`),
+			},
+			{
+				Config:      cfg(fmt.Sprintf("base64encode(%q)", expiredFile)),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Service\s+token\s+has\s+expired`),
 			},
 		},
 	})

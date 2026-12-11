@@ -115,8 +115,8 @@ func (r *VolumePurchasingLocationResource) Schema(ctx context.Context, req resou
 				},
 			},
 			"service_token": schema.StringAttribute{
-				MarkdownDescription: "Contents of the `.vpptoken` file downloaded from Apple Business Manager or " +
-					"Apple School Manager. The file is already base64-encoded, so pass it with " +
+				MarkdownDescription: "Contents of the `.vpptoken` file downloaded from Apple School Manager or " +
+					"Apple Business. The file is already base64-encoded, so pass it with " +
 					"`file(\"/path/to/vpp.vpptoken\")` and do not encode it again. Required to create the " +
 					"location and to replace its token. Set it together with `service_token_wo_version`, " +
 					"and omit both to keep the stored token, including after an import. Terraform does not " +
@@ -126,6 +126,7 @@ func (r *VolumePurchasingLocationResource) Schema(ctx context.Context, req resou
 				WriteOnly: true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
+					serviceTokenValidator{},
 					stringvalidator.AlsoRequires(path.MatchRoot("service_token_wo_version")),
 				},
 			},
@@ -340,6 +341,7 @@ func (r *VolumePurchasingLocationResource) Configure(ctx context.Context, req re
 // than in a validator. No-op on update and destroy.
 func (r *VolumePurchasingLocationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	requireServiceTokenOnCreate(ctx, req, resp)
+	checkServiceTokenExpiry(ctx, time.Now(), req, resp)
 }
 
 // ImportState handles import by the Jamf Pro VPP location ID.
