@@ -98,7 +98,7 @@ func (r *AutomatedDeviceEnrollmentResource) IdentitySchema(ctx context.Context, 
 func (r *AutomatedDeviceEnrollmentResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		MarkdownDescription: "Manages a Jamf Pro Automated Device Enrollment (ADE) instance. " +
-			"ADE binds a Jamf Pro tenant to an Apple School Manager / Apple Business Manager MDM " +
+			"ADE binds a Jamf Pro tenant to an Apple School Manager / Apple Business MDM " +
 			"server using a `.p7m` server token downloaded from Apple. The provider performs the " +
 			"two-step upload-and-rename flow internally: it first uploads the decoded token bytes " +
 			"to allocate the instance, then sets the user-visible `name` and any optional " +
@@ -127,9 +127,10 @@ func (r *AutomatedDeviceEnrollmentResource) Schema(ctx context.Context, req reso
 				},
 			},
 			"server_token": schema.StringAttribute{
-				MarkdownDescription: "Base64-encoded contents of the `.p7m` server token downloaded from Apple " +
-					"Business Manager or Apple School Manager for this MDM server, for example " +
-					"`filebase64(\"ade.p7m\")`. Required to create the instance and to replace its token. Set " +
+				MarkdownDescription: "Contents of the `.p7m` server token downloaded from Apple " +
+					"School Manager or Apple Business for this MDM server, for example " +
+					"`file(\"ade.p7m\")`. The base64 encoding of the file, `filebase64(\"ade.p7m\")`, is also accepted. " +
+					"The token must have been downloaded for this tenant's public key. Required to create the instance and to replace its token. Set " +
 					"it together with `server_token_wo_version`, and omit both to keep the stored token, " +
 					"including after an import. Terraform does not keep the token in state, and Jamf Pro " +
 					"never returns it.",
@@ -138,6 +139,7 @@ func (r *AutomatedDeviceEnrollmentResource) Schema(ctx context.Context, req reso
 				WriteOnly: true,
 				Validators: []validator.String{
 					stringvalidator.LengthAtLeast(1),
+					serverTokenValidator{},
 					stringvalidator.AlsoRequires(path.MatchRoot("server_token_wo_version")),
 				},
 			},
@@ -264,11 +266,15 @@ func (r *AutomatedDeviceEnrollmentResource) Configure(ctx context.Context, req r
 	r.client = client
 }
 
-// ModifyPlan refuses a create that supplies no server token. The rule needs
-// prior state, which config validation cannot see, so it lives here rather
-// than in a validator. No-op on update and destroy.
+// ModifyPlan refuses a create that supplies no server token, and a token the
+// plan will upload that is encrypted to another tenant's certificate. Both
+// rules need prior state, which config validation cannot see, so they live
+// here rather than in a validator. No-op on destroy.
 func (r *AutomatedDeviceEnrollmentResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	requireServerTokenOnCreate(ctx, req, resp)
+	if r.client != nil {
+		checkServerTokenRecipient(ctx, r.client, req, resp)
+	}
 }
 
 // ImportState handles import by the Jamf Pro ADE instance ID.

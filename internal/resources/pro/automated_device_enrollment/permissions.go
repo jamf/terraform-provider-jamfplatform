@@ -22,6 +22,7 @@ var resourceSDKMethods = []string{
 	"ReplaceDeviceEnrollmentTokenV1",
 	"DeleteDeviceEnrollmentV1",
 	"GetLatestDeviceEnrollmentSyncV1",
+	"GetDeviceEnrollmentPublicKeyV1",
 }
 
 // resourcePrivileges is the rendered "Required Jamf permissions" Markdown
