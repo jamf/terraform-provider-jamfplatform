@@ -10,6 +10,30 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 )
 
+func TestAssignPackageResourceModel_ImportBooleans(t *testing.T) {
+	p := &pro.Package{
+		FileName: "example.pkg", FillExistingUsers: new(true), Swu: new(false),
+		SelfHealNotify: new(false), Indexed: new(true),
+	}
+	state := PackageResourceModel{ID: types.StringValue("42")}
+	if diags := assignPackageResourceModel(&state, p); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if !state.FillExistingUsers.Equal(types.BoolValue(true)) || !state.AvailableInSoftwareUpdate.Equal(types.BoolValue(false)) ||
+		!state.SelfHealNotify.Equal(types.BoolValue(false)) || !state.Indexed.Equal(types.BoolValue(true)) {
+		t.Error("import must preserve both true and false package flags")
+	}
+
+	// A configured package that omitted these options must not adopt server defaults.
+	state = PackageResourceModel{FileName: types.StringValue(p.FileName)}
+	if diags := assignPackageResourceModel(&state, p); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if !state.FillExistingUsers.IsNull() || !state.AvailableInSoftwareUpdate.IsNull() {
+		t.Error("ordinary refresh populated omitted options")
+	}
+}
+
 func TestAssignPackageResourceModel_NilResponse(t *testing.T) {
 	var state PackageResourceModel
 	diags := assignPackageResourceModel(&state, nil)

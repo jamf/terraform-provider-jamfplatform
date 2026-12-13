@@ -31,6 +31,9 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 		}
 	}
 
+	// The required file name is absent on an ID-only import or list export.
+	// Without a prior configuration, null does not mean the user omitted a flag.
+	adopt := state.FileName.IsNull()
 	if p.ID != nil {
 		state.ID = types.StringValue(*p.ID)
 	}
@@ -52,8 +55,8 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 	state.RebootRequired = types.BoolValue(p.RebootRequired)
 
 	// Pointer bools: reconcile so server `nil` collapses to null.
-	state.FillExistingUsers = helpers.ReconcileOptionalBoolPointer(p.FillExistingUsers, state.FillExistingUsers)
-	state.AvailableInSoftwareUpdate = helpers.ReconcileOptionalBoolPointer(p.Swu, state.AvailableInSoftwareUpdate)
+	state.FillExistingUsers = helpers.ReconcileOrAdoptBoolPointer(p.FillExistingUsers, state.FillExistingUsers, adopt)
+	state.AvailableInSoftwareUpdate = helpers.ReconcileOrAdoptBoolPointer(p.Swu, state.AvailableInSoftwareUpdate, adopt)
 
 	state.OSRequirements = helpers.ReconcileOptionalStringPointer(p.OsRequirements, state.OSRequirements)
 
@@ -70,9 +73,9 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 	state.InstallLanguage = helpers.ReconcileOptionalStringPointer(p.InstallLanguage, state.InstallLanguage)
 	state.ParentPackageID = helpers.ReconcileOptionalStringPointer(p.ParentPackageID, state.ParentPackageID)
 	state.SelfHealingAction = helpers.ReconcileOptionalStringPointer(p.SelfHealingAction, state.SelfHealingAction)
-	state.SelfHealNotify = helpers.ReconcileOptionalBoolPointer(p.SelfHealNotify, state.SelfHealNotify)
+	state.SelfHealNotify = helpers.ReconcileOrAdoptBoolPointer(p.SelfHealNotify, state.SelfHealNotify, adopt)
 	state.CloudTransferStatus = helpers.ReconcileOptionalStringPointer(p.CloudTransferStatus, state.CloudTransferStatus)
-	state.Indexed = helpers.ReconcileOptionalBoolPointer(p.Indexed, state.Indexed)
+	state.Indexed = helpers.ReconcileOrAdoptBoolPointer(p.Indexed, state.Indexed, adopt)
 	state.Format = helpers.ReconcileOptionalStringPointer(p.Format, state.Format)
 
 	return nil
