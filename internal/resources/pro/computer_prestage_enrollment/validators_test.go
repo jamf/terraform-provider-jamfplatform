@@ -292,11 +292,36 @@ func TestPssoAttendedConflictsWithEnrollmentCustomization_DefersWhenCustomizatio
 	}
 }
 
+func TestCustomPrefillWithEmptyNames(t *testing.T) {
+	for _, tc := range []struct {
+		enabled, account any
+		wantError        bool
+	}{
+		{false, "STANDARD", false}, {true, "SKIP", false},
+		{true, "STANDARD", true}, {true, "ADMINISTRATOR", true},
+		{nullBool{}, nil, true}, {unknownBool{}, "STANDARD", false},
+		{true, unknownString{}, false},
+	} {
+		cfg := buildConfig(t, map[string]any{
+			"prefill_primary_account_info_feature_enabled": tc.enabled,
+			"user_account_type":                            tc.account,
+			"prefill_account_full_name":                    "",
+			"prefill_account_user_name":                    "",
+		})
+		out := runStringValidator(t, prefillTypeCustomRequiresFullAndUserNames(), cfg, "prefill_type", types.StringValue("CUSTOM"))
+		if (len(out) != 0) != tc.wantError {
+			t.Errorf("enabled=%v account=%v diagnostics=%v", tc.enabled, tc.account, out)
+		}
+	}
+}
+
 func TestPrefillTypeCustomRequiresFullAndUserNames_DefersWhenCompanionUnknown(t *testing.T) {
 	// prefill_type=CUSTOM with a required companion UNKNOWN must defer.
 	cfg := buildConfig(t, map[string]any{
-		"prefill_account_full_name": unknownString{},
-		"prefill_account_user_name": "jdoe",
+		"prefill_account_full_name":                    unknownString{},
+		"prefill_primary_account_info_feature_enabled": true,
+		"user_account_type":                            "STANDARD",
+		"prefill_account_user_name":                    "jdoe",
 	})
 	req := validator.StringRequest{
 		Path:        path.Root("prefill_type"),
@@ -313,8 +338,10 @@ func TestPrefillTypeCustomRequiresFullAndUserNames_DefersWhenCompanionUnknown(t 
 func TestPrefillTypeCustomRequiresFullAndUserNames_FiresWhenCompanionNull(t *testing.T) {
 	// prefill_type=CUSTOM with a required companion null/absent must error.
 	cfg := buildConfig(t, map[string]any{
-		"prefill_account_user_name": "jdoe",
-		"prefill_account_full_name": nil, // null String
+		"prefill_account_user_name":                    "jdoe",
+		"prefill_account_full_name":                    nil, // null String
+		"prefill_primary_account_info_feature_enabled": true,
+		"user_account_type":                            "STANDARD",
 	})
 	req := validator.StringRequest{
 		Path:        path.Root("prefill_type"),
@@ -330,8 +357,10 @@ func TestPrefillTypeCustomRequiresFullAndUserNames_FiresWhenCompanionNull(t *tes
 
 func TestPrefillTypeCustomRequiresFullAndUserNames_NoErrorWhenBothSet(t *testing.T) {
 	cfg := buildConfig(t, map[string]any{
-		"prefill_account_full_name": "John Doe",
-		"prefill_account_user_name": "jdoe",
+		"prefill_account_full_name":                    "John Doe",
+		"prefill_primary_account_info_feature_enabled": true,
+		"user_account_type":                            "STANDARD",
+		"prefill_account_user_name":                    "jdoe",
 	})
 	req := validator.StringRequest{
 		Path:        path.Root("prefill_type"),

@@ -228,8 +228,7 @@ func (pssoAttendedConflictsWithEnrollmentCustomizationValidator) ValidateString(
 	}
 }
 
-// prefillTypeCustomRequiresFullAndUserNames fires when account_settings.prefill_type
-// is "CUSTOM" but prefill_account_full_name or prefill_account_user_name is empty.
+// Only active CUSTOM prefill needs both primary account names.
 func prefillTypeCustomRequiresFullAndUserNames() validator.String {
 	return prefillTypeCustomRequiresFullAndUserNamesValidator{}
 }
@@ -237,7 +236,7 @@ func prefillTypeCustomRequiresFullAndUserNames() validator.String {
 type prefillTypeCustomRequiresFullAndUserNamesValidator struct{}
 
 func (prefillTypeCustomRequiresFullAndUserNamesValidator) Description(_ context.Context) string {
-	return `account_settings.prefill_type = "CUSTOM" requires prefill_account_full_name and prefill_account_user_name to be set.`
+	return `Active CUSTOM prefill requires prefill_account_full_name and prefill_account_user_name to be set.`
 }
 
 func (v prefillTypeCustomRequiresFullAndUserNamesValidator) MarkdownDescription(ctx context.Context) string {
@@ -249,6 +248,19 @@ func (prefillTypeCustomRequiresFullAndUserNamesValidator) ValidateString(ctx con
 		return
 	}
 	if req.ConfigValue.ValueString() != "CUSTOM" {
+		return
+	}
+	// Legacy PreStages can retain CUSTOM after account creation or prefill
+	// was disabled. Omitted settings alone do not establish either condition.
+	parent := req.Path.ParentPath()
+	var enabled types.Bool
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, parent.AtName("prefill_primary_account_info_feature_enabled"), &enabled)...)
+	if resp.Diagnostics.HasError() || enabled.IsUnknown() || enabled.Equal(types.BoolValue(false)) {
+		return
+	}
+	var accountType types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, parent.AtName("user_account_type"), &accountType)...)
+	if resp.Diagnostics.HasError() || accountType.IsUnknown() || accountType.ValueString() == "SKIP" {
 		return
 	}
 

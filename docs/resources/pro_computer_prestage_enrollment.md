@@ -175,7 +175,7 @@ The provider sends `true` whenever the block sets any other account setting.
 - `prefill_account_full_name` (String) **"Account Full Name"** prefill value.
 - `prefill_account_user_name` (String) **"Account User Name"** prefill value.
 - `prefill_primary_account_info_feature_enabled` (Boolean) **"Pre-fill primary account information"** in the Jamf Pro admin UI.
-- `prefill_type` (String) **"Information Type"** in the Jamf Pro admin UI: how prefill values are populated. One of [CUSTOM DEVICE_OWNER]. `"CUSTOM"` requires `prefill_account_full_name` and `prefill_account_user_name`; `"DEVICE_OWNER"` populates from the assigning user.
+- `prefill_type` (String) **"Information Type"** in the Jamf Pro admin UI: how prefill values are populated. One of [CUSTOM DEVICE_OWNER]. `"CUSTOM"` requires `prefill_account_full_name` and `prefill_account_user_name` unless prefill is explicitly disabled or `user_account_type` is `"SKIP"`. `"DEVICE_OWNER"` populates from the assigning user.
 - `prevent_prefill_info_from_modification` (Boolean, Deprecated) ~> Deprecated: use `lock_primary_account_information` instead. The provider will not remove `prevent_prefill_info_from_modification` before 2027-02-03.
 
 **"Lock primary account information"** in the Jamf Pro admin UI.
