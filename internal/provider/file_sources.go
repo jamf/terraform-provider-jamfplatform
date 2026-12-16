@@ -133,8 +133,8 @@ func sibling(name string) path.Expression {
 func fileSourcesAttribute() schema.SingleNestedAttribute {
 	return schema.SingleNestedAttribute{
 		Optional: true,
-		MarkdownDescription: "Credentials and endpoints for reading a package file from Amazon S3, Azure Blob Storage or an `https://` server that needs authentication. " +
-			"It applies to `package_file_source` on `jamfplatform_pro_package` and to no other attribute. " +
+		MarkdownDescription: "Credentials and endpoints for reading a package or in-house app file from Amazon S3, Azure Blob Storage or an `https://` server that needs authentication. " +
+			"It applies to `package_file_source` on `jamfplatform_pro_package` and `ipa_file_source` on `jamfplatform_pro_mobile_device_app`, and to no other attribute. " +
 			"Every nested block is optional. With none set, an `s3://` source uses the AWS default credential chain, and an `azblob://` source uses the `ARM_*` environment variables and then the Azure CLI. " +
 			"Values set here are not written to state. They are carried in a saved plan file. " +
 			"See the [Package files from cloud storage guide](../guides/package-cloud-storage).",

@@ -13,13 +13,18 @@ import (
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 )
 
-// packageSourceAttribute is the one attribute that reads s3:// and azblob://
-// sources, named in every diagnostic that turns one away.
-const packageSourceAttribute = "package_file_source"
-
-// packageFileSourceValidator checks the scheme and syntax of a
-// package_file_source value.
+// packageFileSourceValidator checks the scheme and syntax of an upload source
+// that reads s3:// and azblob:// as well as local paths and URLs.
 type packageFileSourceValidator struct{}
+
+// UploadSource returns the validator.String for an upload source attribute
+// that reads the same kinds of source as package_file_source: today
+// ipa_file_source on jamfplatform_pro_mobile_device_app. It is
+// PackageFileSource under a name that says what it is for; the diagnostics name
+// the attribute they were run on.
+func UploadSource() validator.String {
+	return packageFileSourceValidator{}
+}
 
 // PackageFileSource returns the validator.String for package_file_source on
 // jamfplatform_pro_package: a local path, or an http://, https://, s3:// or
@@ -59,7 +64,7 @@ func (packageFileSourceValidator) ValidateString(_ context.Context, req validato
 	case ref.Kind == filesources.KindUnsupported:
 		resp.Diagnostics.AddAttributeError(req.Path, "Unsupported source scheme", fmt.Sprintf(
 			"%s does not read %s:// sources. Give it a local path, or an http://, https://, s3:// or azblob:// source.",
-			packageSourceAttribute, ref.Scheme))
+			req.Path, ref.Scheme))
 	case !ref.LowerCaseScheme():
 		resp.Diagnostics.AddAttributeError(req.Path, "Source scheme must be lower case", fmt.Sprintf(
 			"Write the scheme %s:// in lower case. In any other spelling the value is read as a local path.", ref.Scheme))
@@ -105,7 +110,6 @@ func (noCloudStorageSourceValidator) ValidateString(_ context.Context, req valid
 	if !ref.Native() {
 		return
 	}
-	resp.Diagnostics.AddAttributeError(req.Path, "Cloud storage source not supported here", fmt.Sprintf(
-		"Only %s on jamfplatform_pro_package reads s3:// and azblob:// sources. Give this attribute a local path or an http(s):// URL.",
-		packageSourceAttribute))
+	resp.Diagnostics.AddAttributeError(req.Path, "Cloud storage source not supported here",
+		"Only package_file_source on jamfplatform_pro_package and ipa_file_source on jamfplatform_pro_mobile_device_app read s3:// and azblob:// sources. Give this attribute a local path or an http(s):// URL.")
 }

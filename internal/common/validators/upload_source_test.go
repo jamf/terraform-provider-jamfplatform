@@ -98,3 +98,36 @@ func TestNoCloudStorageSource(t *testing.T) {
 		})
 	}
 }
+
+func TestUploadSource(t *testing.T) {
+	cases := []struct {
+		name    string
+		value   types.String
+		wantErr bool
+	}{
+		{"local path", types.StringValue("/builds/App.ipa"), false},
+		{"s3 object", types.StringValue("s3://bucket/ios/App.ipa"), false},
+		{"azblob object", types.StringValue("azblob://account/container/App.ipa"), false},
+		{"unsupported scheme", types.StringValue("gs://bucket/App.ipa"), true},
+		{"upper case scheme", types.StringValue("S3://bucket/App.ipa"), true},
+		{"null defers", types.StringNull(), false},
+		{"unknown defers", types.StringUnknown(), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &validator.StringResponse{}
+			UploadSource().ValidateString(context.Background(), validator.StringRequest{Path: path.Root("ipa_file_source"), ConfigValue: tc.value}, resp)
+			if got := resp.Diagnostics.HasError(); got != tc.wantErr {
+				t.Fatalf("error = %v, want %v: %v", got, tc.wantErr, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestUploadSourceNamesTheAttributeItRanOn(t *testing.T) {
+	resp := &validator.StringResponse{}
+	UploadSource().ValidateString(context.Background(), validator.StringRequest{Path: path.Root("ipa_file_source"), ConfigValue: types.StringValue("gs://bucket/App.ipa")}, resp)
+	if got := resp.Diagnostics.Errors()[0].Detail(); !strings.Contains(got, "ipa_file_source does not read gs:// sources") {
+		t.Errorf("detail = %q, want it to name ipa_file_source", got)
+	}
+}
