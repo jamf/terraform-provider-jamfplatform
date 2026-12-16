@@ -21,6 +21,9 @@ import (
 // per §12.2: the server returns `""` when the field is unset, and we want
 // state to land on null in that case rather than carrying a tombstone empty
 // string the next plan would treat as drift.
+//
+// Both optional+computed flags and both read-only flags reflect the server
+// value so unknown create plans and ID-only imports produce identical state.
 func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) diag.Diagnostics {
 	if p == nil {
 		return diag.Diagnostics{
@@ -31,9 +34,6 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 		}
 	}
 
-	// The required file name is absent on an ID-only import or list export.
-	// Without a prior configuration, null does not mean the user omitted a flag.
-	adopt := state.FileName.IsNull()
 	if p.ID != nil {
 		state.ID = types.StringValue(*p.ID)
 	}
@@ -54,9 +54,8 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 	state.FillUserTemplate = types.BoolValue(p.FillUserTemplate)
 	state.RebootRequired = types.BoolValue(p.RebootRequired)
 
-	// Pointer bools: reconcile so server `nil` collapses to null.
-	state.FillExistingUsers = helpers.ReconcileOrAdoptBoolPointer(p.FillExistingUsers, state.FillExistingUsers, adopt)
-	state.AvailableInSoftwareUpdate = helpers.ReconcileOrAdoptBoolPointer(p.Swu, state.AvailableInSoftwareUpdate, adopt)
+	state.FillExistingUsers = helpers.BoolPointerValueOrNull(p.FillExistingUsers)
+	state.AvailableInSoftwareUpdate = helpers.BoolPointerValueOrNull(p.Swu)
 
 	state.OSRequirements = helpers.ReconcileOptionalStringPointer(p.OsRequirements, state.OSRequirements)
 
@@ -73,9 +72,9 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 	state.InstallLanguage = helpers.ReconcileOptionalStringPointer(p.InstallLanguage, state.InstallLanguage)
 	state.ParentPackageID = helpers.ReconcileOptionalStringPointer(p.ParentPackageID, state.ParentPackageID)
 	state.SelfHealingAction = helpers.ReconcileOptionalStringPointer(p.SelfHealingAction, state.SelfHealingAction)
-	state.SelfHealNotify = helpers.ReconcileOrAdoptBoolPointer(p.SelfHealNotify, state.SelfHealNotify, adopt)
+	state.SelfHealNotify = helpers.BoolPointerValueOrNull(p.SelfHealNotify)
 	state.CloudTransferStatus = helpers.ReconcileOptionalStringPointer(p.CloudTransferStatus, state.CloudTransferStatus)
-	state.Indexed = helpers.ReconcileOrAdoptBoolPointer(p.Indexed, state.Indexed, adopt)
+	state.Indexed = helpers.BoolPointerValueOrNull(p.Indexed)
 	state.Format = helpers.ReconcileOptionalStringPointer(p.Format, state.Format)
 
 	return nil

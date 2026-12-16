@@ -10,7 +10,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 )
 
-func TestAssignPackageResourceModel_ImportBooleans(t *testing.T) {
+func TestAssignPackageResourceModel_CreateAndImportBooleans(t *testing.T) {
 	p := &pro.Package{
 		FileName: "example.pkg", FillExistingUsers: new(true), Swu: new(false),
 		SelfHealNotify: new(false), Indexed: new(true),
@@ -24,13 +24,17 @@ func TestAssignPackageResourceModel_ImportBooleans(t *testing.T) {
 		t.Error("import must preserve both true and false package flags")
 	}
 
-	// A configured package that omitted these options must not adopt server defaults.
-	state = PackageResourceModel{FileName: types.StringValue(p.FileName)}
-	if diags := assignPackageResourceModel(&state, p); diags.HasError() {
+	plan := PackageResourceModel{
+		FileName:          types.StringValue(p.FileName),
+		FillExistingUsers: types.BoolUnknown(), AvailableInSoftwareUpdate: types.BoolUnknown(),
+		SelfHealNotify: types.BoolUnknown(), Indexed: types.BoolUnknown(),
+	}
+	if diags := assignPackageResourceModel(&plan, p); diags.HasError() {
 		t.Fatal(diags)
 	}
-	if !state.FillExistingUsers.IsNull() || !state.AvailableInSoftwareUpdate.IsNull() {
-		t.Error("ordinary refresh populated omitted options")
+	if !plan.FillExistingUsers.Equal(state.FillExistingUsers) || !plan.AvailableInSoftwareUpdate.Equal(state.AvailableInSoftwareUpdate) ||
+		!plan.SelfHealNotify.Equal(state.SelfHealNotify) || !plan.Indexed.Equal(state.Indexed) {
+		t.Error("create and import must store the same package flags")
 	}
 }
 
