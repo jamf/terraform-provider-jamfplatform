@@ -9,6 +9,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/permissions"
@@ -79,22 +80,71 @@ func assertMatch(t *testing.T, filename string, declaredList []string, extraFile
 // TestResourceSDKMethods_KnownToSDK fails if a declared method has been renamed
 // or removed in the SDK privilege registry.
 func TestResourceSDKMethods_KnownToSDK(t *testing.T) {
-	if missing := permissions.Missing(proclassic.Privileges, resourceSDKMethods...); len(missing) > 0 {
-		t.Fatalf("resourceSDKMethods not present in proclassic.Privileges (SDK drift): %v", missing)
+	if missing := permissions.Missing(resourceRegistry, resourceSDKMethods...); len(missing) > 0 {
+		t.Fatalf("resourceSDKMethods not present in the merged privilege registry (SDK drift): %v", missing)
 	}
 }
 
-// TestResourceSDKMethods_MatchCRUDCalls fails if crud.go calls an SDK method not
-// declared in resourceSDKMethods, or declares one it does not call.
+// TestResourceRegistryMergeIsDisjoint pins the reason the two registries can be
+// merged: no method the resource declares is carried by both, so the merge
+// cannot answer for one family with the other's entry.
+func TestResourceRegistryMergeIsDisjoint(t *testing.T) {
+	for _, method := range resourceSDKMethods {
+		_, inPro := pro.Privileges[method]
+		_, inClassic := proclassic.Privileges[method]
+		if inPro && inClassic {
+			t.Errorf("%s is in both the Pro and ProClassic registries; the merged table may document the wrong one", method)
+		}
+	}
+}
+
+// TestResourceSDKMethods_MatchCRUDCalls fails if the resource's source calls an
+// SDK method not declared in resourceSDKMethods, or declares one it does not
+// call.
 func TestResourceSDKMethods_MatchCRUDCalls(t *testing.T) {
-	assertMatch(t, "crud.go", resourceSDKMethods, "collision.go")
+	called := map[string]bool{}
+	for _, file := range []string{"crud.go", "collision.go", "ipa_upload.go"} {
+		calls, err := permissions.SDKCallsInFile(file, resourceRegistry)
+		if err != nil {
+			t.Fatalf("reading SDK calls from %s: %v", file, err)
+		}
+		for m := range calls {
+			called[m] = true
+		}
+	}
+	declared := map[string]bool{}
+	for _, m := range resourceSDKMethods {
+		declared[m] = true
+	}
+
+	var undeclared, uncalled []string
+	for m := range called {
+		if !declared[m] {
+			undeclared = append(undeclared, m)
+		}
+	}
+	for m := range declared {
+		if !called[m] {
+			uncalled = append(uncalled, m)
+		}
+	}
+	sort.Strings(undeclared)
+	sort.Strings(uncalled)
+	if len(undeclared) > 0 {
+		t.Errorf("resource source calls SDK methods missing from resourceSDKMethods: %v", undeclared)
+	}
+	if len(uncalled) > 0 {
+		t.Errorf("resourceSDKMethods has methods the resource source does not call: %v", uncalled)
+	}
 }
 
 // TestResourcePrivileges_Rendered guards that the table actually rendered into
-// the resource description.
+// the resource description, including the IPA upload rows.
 func TestResourcePrivileges_Rendered(t *testing.T) {
-	if !permissions.Renders(resourcePrivileges, "applications:create") {
-		t.Fatalf("resourcePrivileges did not render the mobile-device-applications privileges:\n%s", resourcePrivileges)
+	for _, scoped := range []string{"applications:create", "file-uploads:create", "cloud-distribution-point:read"} {
+		if !permissions.Renders(resourcePrivileges, scoped) {
+			t.Fatalf("resourcePrivileges did not render %s:\n%s", scoped, resourcePrivileges)
+		}
 	}
 }
 

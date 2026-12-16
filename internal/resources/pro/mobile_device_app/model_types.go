@@ -25,11 +25,16 @@ type MobileAppResourceModel struct {
 	SelfService      *MobileAppSelfServiceModel        `tfsdk:"self_service"`
 	Vpp              *MobileAppVppModel                `tfsdk:"vpp"`
 	AppConfiguration *MobileAppAppConfigurationModel   `tfsdk:"app_configuration"`
+	IPAFileSource    types.String                      `tfsdk:"ipa_file_source"`
+	IPAFileChecksum  types.String                      `tfsdk:"ipa_file_source_checksum"`
+	IPAFileSHA256    types.String                      `tfsdk:"ipa_file_sha256"`
+	IPAFileVersion   types.String                      `tfsdk:"ipa_file_source_version"`
 	Timeouts         resourceTimeouts.Value            `tfsdk:"timeouts"`
 }
 
-// MobileAppGeneralModel models <mobile_device_application><general>. name,
-// version, and bundle_id are required on create; os_type is optional (only
+// MobileAppGeneralModel models <mobile_device_application><general>. name is
+// required; version and bundle_id are required unless ipa_file_source is set,
+// when Jamf Pro reads them from the IPA; os_type is optional (only
 // in-house apps need it). description is server-managed and surfaced read-only.
 // Not modeled: the app's display name (always == name); url (a deprecated mirror
 // of itunes_store_url); and internal_app — a read-only flag the server flips
