@@ -229,6 +229,8 @@ func (pssoAttendedConflictsWithEnrollmentCustomizationValidator) ValidateString(
 }
 
 // Only active CUSTOM prefill needs both primary account names.
+// Legacy PreStages can retain CUSTOM after account creation or prefill
+// was disabled. Omitted settings alone do not establish either condition.
 func prefillTypeCustomRequiresFullAndUserNames() validator.String {
 	return prefillTypeCustomRequiresFullAndUserNamesValidator{}
 }
@@ -250,8 +252,6 @@ func (prefillTypeCustomRequiresFullAndUserNamesValidator) ValidateString(ctx con
 	if req.ConfigValue.ValueString() != "CUSTOM" {
 		return
 	}
-	// Legacy PreStages can retain CUSTOM after account creation or prefill
-	// was disabled. Omitted settings alone do not establish either condition.
 	parent := req.Path.ParentPath()
 	var enabled types.Bool
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, parent.AtName("prefill_primary_account_info_feature_enabled"), &enabled)...)
@@ -260,7 +260,7 @@ func (prefillTypeCustomRequiresFullAndUserNamesValidator) ValidateString(ctx con
 	}
 	var accountType types.String
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, parent.AtName("user_account_type"), &accountType)...)
-	if resp.Diagnostics.HasError() || accountType.IsUnknown() || accountType.ValueString() == "SKIP" {
+	if resp.Diagnostics.HasError() || accountType.IsUnknown() || accountType.ValueString() == pro.AccountSettingsRequestUserAccountTypeSkip {
 		return
 	}
 

@@ -286,12 +286,42 @@ func TestAccResource_ProComputerPrestageEnrollment_AccountSettingsPrefillCustom(
 		Steps: []resource.TestStep{
 			{
 				Config: adeFixtureBlock(adeID) +
-					testAccComputerPrestagePrefillCustomConfig("tf-acc-prefill-custom-"+suffix),
+					testAccComputerPrestagePrefillCustomConfig("tf-acc-prefill-custom-"+suffix, `
+    prefill_primary_account_info_feature_enabled = true
+    prefill_account_full_name                    = "Acc Test"
+    prefill_account_user_name                    = "acctest"`),
 				Check: resource.ComposeAggregateTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "account_settings.prefill_type", "CUSTOM"),
 					resource.TestCheckResourceAttr(resourceName, "account_settings.prefill_account_full_name", "Acc Test"),
 					resource.TestCheckResourceAttr(resourceName, "account_settings.prefill_account_user_name", "acctest"),
 				),
+			},
+		},
+	})
+}
+
+func TestAccResource_ProComputerPrestageEnrollment_InactiveCustomPrefill(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	fixture := adeFixtureBlock(requireSharedADE(t))
+	suffix := testhelpers.RunSuffix()
+	accCleanupOrphans(t, suffix)
+	name := "tf-acc-prefill-inactive-" + suffix
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{
+				Config: fixture + testAccComputerPrestagePrefillCustomConfig(name, `
+    prefill_primary_account_info_feature_enabled = false
+    prefill_account_full_name                    = ""
+    prefill_account_user_name                    = ""`),
+				Check: resource.TestCheckResourceAttr(resourceName, "account_settings.prefill_primary_account_info_feature_enabled", "false"),
+			},
+			{
+				Config: fixture + testAccComputerPrestagePrefillCustomConfig(name, `
+    prefill_primary_account_info_feature_enabled = true
+    user_account_type                            = "SKIP"`),
+				Check: resource.TestCheckResourceAttr(resourceName, "account_settings.user_account_type", "SKIP"),
 			},
 		},
 	})
@@ -1119,7 +1149,7 @@ resource "jamfplatform_pro_computer_prestage_enrollment" "test" {
 `, name, adeFixtureRef)
 }
 
-func testAccComputerPrestagePrefillCustomConfig(name string) string {
+func testAccComputerPrestagePrefillCustomConfig(name, settings string) string {
 	return fmt.Sprintf(`
 resource "jamfplatform_pro_computer_prestage_enrollment" "test" {
   display_name                          = %q
@@ -1134,16 +1164,13 @@ resource "jamfplatform_pro_computer_prestage_enrollment" "test" {
   enable_device_based_activation_lock   = false
 
   account_settings = {
-    prefill_primary_account_info_feature_enabled = true
-    prefill_type                                 = "CUSTOM"
-    prefill_account_full_name                    = "Acc Test"
-    prefill_account_user_name                    = "acctest"
+    prefill_type                                 = "CUSTOM"%s
   }
 
   location_information   = {}
   purchasing_information = {}
 }
-`, name, adeFixtureRef)
+`, name, adeFixtureRef, settings)
 }
 
 func testAccComputerPrestagePrefillDeviceOwnerConfig(name string) string {
