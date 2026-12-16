@@ -27,6 +27,7 @@ import (
 var astralExemptAttributes = []string{
 	"jamfplatform_pro_enrollment_customization.icon_source",
 	"jamfplatform_pro_icon.icon_file_source",
+	"jamfplatform_pro_mobile_device_app.ipa_file_source",
 	"jamfplatform_pro_package.manifest_file_source",
 	"jamfplatform_pro_package.package_file_source",
 	"jamfplatform_pro_self_service_branding_image.image_file_source",
