@@ -7,13 +7,15 @@
 // UI ("App Store App" / in-house app under the "Mobile Device Apps" sidebar)
 // and disambiguates from the Mac App Store App equivalent. The resource models
 // the app's metadata for whatever the app is (App Store, manually added, or
-// in-house) — there is no IPA binary upload endpoint, so binary upload is not
-// modeled. Scope is mobile-device-only and omits iBeacon targets (the endpoint
-// drops them) via the shared mobile-scope helper with IncludeIbeacons=false.
+// in-house), and uploads an in-house binary (IPA) from ipa_file_source through
+// the Classic file-uploads endpoint. Scope is mobile-device-only and omits
+// iBeacon targets (the endpoint drops them) via the shared mobile-scope helper
+// with IncludeIbeacons=false.
 package mobile_device_app
 
 import (
 	"context"
+	"regexp"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/resource/timeouts"
@@ -28,6 +30,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/collision"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/filesources"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/impact"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/ldapgroups"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
@@ -35,6 +38,8 @@ import (
 	commonvalidators "github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
+
+var sha256HexPattern = regexp.MustCompile(`^[A-Fa-f0-9]{64}$`)
 
 // minJamfProVersion is the minimum Jamf Pro tenant version required by this
 // resource. Empty: classic /mobiledeviceapplications predates the provider's
@@ -53,6 +58,14 @@ type MobileAppResource struct {
 	// ModifyPlan. The LDAP group search is a Pro (v1) endpoint, so it is a
 	// separate client from the ProClassic CRUD client. nil until Configure runs.
 	ldapSearcher ldapgroups.Searcher
+	// ipaUploader and distribution back the IPA upload and its readiness wait.
+	// They are separate fields so the flow can run against a fake in unit tests.
+	ipaUploader  ipaUploader
+	distribution distributionPoint
+	// sources reads an s3:// or azblob:// ipa_file_source with the credentials
+	// the provider's file_sources block resolves to. A nil resolver refuses
+	// those sources with a named error.
+	sources *filesources.Resolver
 }
 
 var _ resource.Resource = &MobileAppResource{}
@@ -70,6 +83,11 @@ const (
 	// GET-by-id until not-found. 2 minutes is comfortable headroom before a
 	// still-present app is reported as a failure.
 	defaultDeleteTimeout = 2 * time.Minute
+	// defaultIPACreateTimeout and defaultIPAUpdateTimeout replace the Create
+	// and Update defaults when ipa_file_source is set, because the apply then
+	// downloads or reads a binary, uploads it and waits for it to publish.
+	defaultIPACreateTimeout = 30 * time.Minute
+	defaultIPAUpdateTimeout = 30 * time.Minute
 	// deletePollInterval is how often Delete re-checks GET-by-id while confirming
 	// the async removal.
 	deletePollInterval = 10 * time.Second
@@ -102,7 +120,7 @@ func (r *MobileAppResource) IdentitySchema(ctx context.Context, req resource.Ide
 // attribute descriptions.
 func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		MarkdownDescription: "Manages a Jamf Pro mobile device app: the \"App Store App\" and in-house app entries under the \"Mobile Device Apps\" sidebar. The resource models the app's metadata only; uploading an in-house binary (IPA) is not supported. `general.name`, `general.version` and `general.bundle_id` are required. `general.os_type` is required only for in-house apps, and an App Store app carrying an `itunes_store_url` does not need it. Scope targets are flat sets of Jamf Pro IDs; interpolate `jamfplatform_device_group.<x>.jamf_pro_id` to bridge from Platform Services. iBeacon scope limitations and exclusions are not supported for mobile device apps.\n\nUpdates are merged rather than replaced. Removing a whole optional block (`scope`, `self_service`, `vpp` or `app_configuration`) from your configuration does not clear it: Jamf Pro keeps the values you set previously. To clear a block, null its individual fields instead of deleting the block." + resourcePrivileges,
+		MarkdownDescription: "Manages a Jamf Pro mobile device app: the \"App Store App\" and in-house app entries under the \"Mobile Device Apps\" sidebar. The resource manages the app's metadata and, when `ipa_file_source` is set, uploads an in-house binary (IPA). `general.name`, `general.version` and `general.bundle_id` are required without `ipa_file_source`. `general.os_type` is required only for in-house apps, and an App Store app carrying an `itunes_store_url` does not need it. Scope targets are flat sets of Jamf Pro IDs; interpolate `jamfplatform_device_group.<x>.jamf_pro_id` to bridge from Platform Services. iBeacon scope limitations and exclusions are not supported for mobile device apps.\n\nUpdates are merged rather than replaced. Removing a whole optional block (`scope`, `self_service`, `vpp` or `app_configuration`) from your configuration does not clear it: Jamf Pro keeps the values you set previously. To clear a block, null its individual fields instead of deleting the block.\n\n### IPA upload\n\n- `ipa_file_source` is a local path, an `http(s)://` URL, or an `s3://` or `azblob://` source. The provider creates the app, uploads the file, and waits for Jamf Pro to publish it to the cloud distribution point.\n- Jamf Pro reads `general.version` and `general.bundle_id` from the IPA, so you cannot set them with `ipa_file_source`. It names the app after the IPA's display name, or the file name when the IPA has none, unless you set `general.name`. It also sets `general.os_type`. A value you set for `general.name` or `general.os_type` is written back after the upload.\n- IPA file names are unique across the tenant. Give each app's IPA a different file name.\n- The file uploads again only when its contents change. For a local path, replacing the file shows `ipa_file_sha256` changing in the plan. Changing `ipa_file_source_checksum` plans a new upload without reading the file. For an `s3://` or `azblob://` source, the provider compares the object's ETag on each plan. A change behind an unchanged URL goes unnoticed until another change to the app runs an update. The [Package files from cloud storage guide](../guides/package-cloud-storage) covers setup, permissions and change detection.\n- An app that Jamf Pro reports without an IPA is uploaded again on the next apply." + resourcePrivileges,
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				MarkdownDescription: "App ID assigned by Jamf Pro.",
@@ -110,7 +128,7 @@ func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaReque
 				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"general": schema.SingleNestedAttribute{
-				MarkdownDescription: "General settings. `name`, `version`, and `bundle_id` are required; `os_type` is required only for in-house apps. Read-only fields (`description`, `category_name`, `site_name`, `id`) are returned by Jamf Pro. The app's display name always equals `name`, so it is not modeled separately.",
+				MarkdownDescription: "General settings. `name`, `version` and `bundle_id` are required without `ipa_file_source`, and Jamf Pro supplies them from the IPA with one; `os_type` is required only for in-house apps. Read-only fields (`description`, `category_name`, `site_name`, `id`) are returned by Jamf Pro. The app's display name always equals `name`, so it is not modeled separately.",
 				Required:            true,
 				Attributes: map[string]schema.Attribute{
 					"id": schema.StringAttribute{
@@ -119,22 +137,39 @@ func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaReque
 						PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 					},
 					"name": schema.StringAttribute{
-						MarkdownDescription: "App display name. Must be unique within the tenant; also used as the app's display name in Self Service.",
-						Required:            true,
-						Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
+						MarkdownDescription: "App name, shown in Self Service. Must be unique within the tenant. Required without `ipa_file_source`. With one, Jamf Pro takes the name from the IPA unless you set it.",
+						Optional:            true,
+						Computed:            true,
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+						Validators: []validator.String{
+							stringvalidator.LengthAtLeast(1),
+							requiredWithoutIPASource{},
+						},
 					},
 					"version": schema.StringAttribute{
-						MarkdownDescription: "App version string.",
-						Required:            true,
-						Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
+						MarkdownDescription: "App version string. Required without `ipa_file_source`. With one, Jamf Pro reads the version from the IPA and you cannot set it.",
+						Optional:            true,
+						Computed:            true,
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+						Validators: []validator.String{
+							stringvalidator.LengthAtLeast(1),
+							stringvalidator.ConflictsWith(path.MatchRoot("ipa_file_source")),
+							requiredWithoutIPASource{},
+						},
 					},
 					"bundle_id": schema.StringAttribute{
-						MarkdownDescription: "App bundle identifier (e.g. `com.apple.Maps`). Required on create.",
-						Required:            true,
-						Validators:          []validator.String{stringvalidator.LengthAtLeast(1)},
+						MarkdownDescription: "App bundle identifier (e.g. `com.apple.Maps`). Required without `ipa_file_source`. With one, Jamf Pro reads the bundle identifier from the IPA and you cannot set it.",
+						Optional:            true,
+						Computed:            true,
+						PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+						Validators: []validator.String{
+							stringvalidator.LengthAtLeast(1),
+							stringvalidator.ConflictsWith(path.MatchRoot("ipa_file_source")),
+							requiredWithoutIPASource{},
+						},
 					},
 					"os_type": schema.StringAttribute{
-						MarkdownDescription: "Operating system the app targets. One of `iOS` or `tvOS`. Required for in-house apps; App Store apps (those with an `itunes_store_url`) do not need it.",
+						MarkdownDescription: "Operating system the app targets. One of `iOS` or `tvOS`. Required for in-house apps; App Store apps (those with an `itunes_store_url`) do not need it. With `ipa_file_source`, Jamf Pro sets it from the IPA unless you set it.",
 						Optional:            true,
 						Computed:            true,
 						PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
@@ -151,7 +186,7 @@ func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaReque
 						"Install method, shown in the admin UI as \"Distribution Method\": `Make Available in Self Service` while `deploy_automatically` is `false`, and `Install Automatically/Prompt Users to Install` while it is `true`. Set `deploy_automatically` to choose the install method.",
 						planmodifiers.BoolSource(path.MatchRoot("general").AtName("deploy_automatically")),
 					),
-					"external_url":                           optComputedString("External / in-house hosting URL. Independent of the App Store URL; setting it flips `host_externally` to true server-side. Omit to leave the current value untouched."),
+					"external_url":                           optComputedString("External / in-house hosting URL. Independent of the App Store URL; setting it flips `host_externally` to true server-side. Cannot be combined with `ipa_file_source`. Omit to leave the current value untouched."),
 					"itunes_store_url":                       optComputedString("Canonical App Store (iTunes) URL. Setting it also populates the deprecated `url` mirror server-side. Omit to leave the current value untouched."),
 					"itunes_country_region":                  optComputedString("Two-letter App Store country/region code used to resolve store metadata. Omit to leave the current value untouched."),
 					"itunes_sync_time":                       optComputedInt64("App Store sync time as a Unix epoch. Maintained by Jamf Pro."),
@@ -169,7 +204,13 @@ func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaReque
 					"prevent_backup_of_app_data":             optComputedBool("Prevent the app's data from being backed up to iCloud / iTunes. Omit to leave the current value untouched; set `true`/`false` to change it."),
 					"allow_user_to_delete":                   optComputedBool("Allow the user to delete the managed app. Omit to leave the current value untouched; set `true`/`false` to change it."),
 					"require_network_tethered":               optComputedBool("Require a network-tethered connection to install. Relevant for automatically-deployed apps. Omit to leave the current value untouched; set `true`/`false` to change it."),
-					"host_externally":                        optComputedBool("Host the app externally (in-house hosting). Flips to true automatically when an `external_url` or App Store URL is set. Omit to leave the current value untouched; set `true`/`false` to change it."),
+					"host_externally": schema.BoolAttribute{
+						MarkdownDescription: "Host the app externally (in-house hosting). Flips to true automatically when an `external_url` or App Store URL is set. Cannot be `true` with `ipa_file_source`. Omit to leave the current value untouched; set `true`/`false` to change it.",
+						Optional:            true,
+						Computed:            true,
+						PlanModifiers:       []planmodifier.Bool{planmodifiers.UseStateForUnknownInExistingBlockBool()},
+						Validators:          []validator.Bool{hostExternallyConflictsWithIPASource{}},
+					},
 				},
 			},
 			"scope": schema.SingleNestedAttribute{
@@ -236,6 +277,32 @@ func (r *MobileAppResource) Schema(ctx context.Context, req resource.SchemaReque
 					},
 				},
 			},
+			"ipa_file_source": schema.StringAttribute{
+				MarkdownDescription: "Source of the in-house app's `.ipa` file: a local path, an `http(s)://` URL, `s3://bucket/key` or `azblob://account/container/blob`. The provider reads `s3://` and `azblob://` sources with the credentials in the provider's `file_sources` block, or with the machine's own AWS or Azure credentials when there is none. Setting it uploads the file on create and again when its contents change. Conflicts with `general.version`, `general.bundle_id`, `general.external_url` and `general.host_externally = true`. The file name must be unique across the tenant.",
+				Optional:            true,
+				Validators: []validator.String{
+					stringvalidator.LengthAtLeast(1),
+					commonvalidators.UploadSource(),
+					stringvalidator.ConflictsWith(path.MatchRoot("general").AtName("external_url")),
+				},
+			},
+			"ipa_file_source_checksum": schema.StringAttribute{
+				MarkdownDescription: "SHA-256 hex digest of the file. The provider checks the file against it before uploading. A mismatch fails the apply and creates or changes nothing. Changing the value plans a new upload without reading the file. Requires `ipa_file_source`.",
+				Optional:            true,
+				Validators: []validator.String{
+					stringvalidator.RegexMatches(sha256HexPattern, "must be a 64-character SHA-256 hex digest"),
+					stringvalidator.AlsoRequires(path.MatchRoot("ipa_file_source")),
+				},
+			},
+			"ipa_file_source_version": schema.StringAttribute{
+				MarkdownDescription: "ETag of the cloud storage object the IPA was last read from, prefixed `etag:`. Set for `s3://` and `azblob://` sources and empty for any other. The provider compares it with the object on each plan to detect a change, and clears it when Jamf Pro reports the app without an IPA. It is not a checksum: writing the same bytes again changes it and uploads the file again. Read-only.",
+				Computed:            true,
+			},
+			"ipa_file_sha256": schema.StringAttribute{
+				MarkdownDescription: "Digest of the file last uploaded from `ipa_file_source`, as `sha256:` plus the hex digest. It is `ipa_file_source_checksum` when set, and the digest of the local file otherwise. Read-only.",
+				Computed:            true,
+				PlanModifiers:       []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
+			},
 			"timeouts": timeouts.Attributes(ctx, timeouts.Opts{
 				Create: true,
 				Read:   true,
@@ -260,6 +327,9 @@ func (r *MobileAppResource) Configure(ctx context.Context, req resource.Configur
 	r.client = client
 	r.collisions = providerdata.ConfigureCollision(req.ProviderData)
 
+	r.ipaUploader = client
+	r.sources = providerdata.ConfigureFileSources(req.ProviderData)
+
 	proClient, proDiags := providerdata.ConfigurePro(ctx, req.ProviderData, minJamfProVersion, "jamfplatform_pro_mobile_device_app")
 	resp.Diagnostics.Append(proDiags...)
 	if resp.Diagnostics.HasError() {
@@ -267,6 +337,7 @@ func (r *MobileAppResource) Configure(ctx context.Context, req resource.Configur
 	}
 	if proClient != nil {
 		r.ldapSearcher = proClient
+		r.distribution = proClient
 	}
 }
 
@@ -291,6 +362,7 @@ func (r *MobileAppResource) ModifyPlan(ctx context.Context, req resource.ModifyP
 	// changes what its scope receives, so creates and destroys are reported too.
 	r.reportScopeImpact(ctx, req, resp)
 	r.reportNameCollision(ctx, req, resp)
+	r.planIPAContent(ctx, req, resp)
 
 	if r.ldapSearcher == nil || req.Plan.Raw.IsNull() {
 		return

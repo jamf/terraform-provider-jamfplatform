@@ -5,7 +5,8 @@
 // Amazon S3 (s3://bucket/key) and Azure Blob Storage
 // (azblob://account/container/blob). It is the seam between the provider's
 // file_sources configuration and a resource that uploads a file, and today it
-// has one consumer, package_file_source on jamfplatform_pro_package.
+// has two consumers, package_file_source on jamfplatform_pro_package and
+// ipa_file_source on jamfplatform_pro_mobile_device_app.
 //
 // The split with internal/common/files is by where the bytes are. files owns
 // a local path and a plain http(s) URL and is unchanged by this package.

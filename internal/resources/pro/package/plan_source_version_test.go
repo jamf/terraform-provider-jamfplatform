@@ -17,31 +17,6 @@ import (
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/filesources"
 )
 
-func TestPlanMarkerVerdict(t *testing.T) {
-	cases := []struct {
-		name  string
-		facts markerFacts
-		want  markerVerdict
-	}{
-		{"local or url source", markerFacts{native: false, examined: true, objectMarker: "etag:a", stateMarker: "etag:a"}, markerNone},
-		{"create", markerFacts{native: true, creating: true, examined: true, objectMarker: "etag:a"}, markerReplace},
-		{"create, object not examined", markerFacts{native: true, creating: true}, markerDefer},
-		{"unchanged", markerFacts{native: true, examined: true, objectMarker: "etag:a", stateMarker: "etag:a"}, markerKeep},
-		{"object changed", markerFacts{native: true, examined: true, objectMarker: "etag:b", stateMarker: "etag:a"}, markerReplace},
-		{"no marker in state", markerFacts{native: true, examined: true, objectMarker: "etag:a"}, markerReplace},
-		{"source string changed to an object with the same etag", markerFacts{native: true, sourceChanged: true, examined: true, objectMarker: "etag:a", stateMarker: "etag:a"}, markerReplace},
-		{"not examined", markerFacts{native: true, stateMarker: "etag:a"}, markerDefer},
-		{"store reported no marker", markerFacts{native: true, examined: true, stateMarker: "etag:a"}, markerDefer},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := planMarkerVerdict(tc.facts); got != tc.want {
-				t.Errorf("got %d, want %d", got, tc.want)
-			}
-		})
-	}
-}
-
 // sourcePlan describes one ModifyPlan call for planSourceVersion. A nil state
 // map is a create. The plan starts from planned, with the marker Unknown, as
 // the framework leaves a Computed attribute that has no plan modifier in any

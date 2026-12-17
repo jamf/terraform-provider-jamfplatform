@@ -680,6 +680,29 @@ export JAMFPLATFORM_ACC_CLOUDSTORAGE_AZURE_CONTAINER=<container>
 make testacc-run RUN=TestAccResource_ProPackage_AzureBlobSource PKG=./internal/resources/pro/package/
 ```
 
+### In-house app uploads need an archive, and skip without one
+
+`jamfplatform_pro_mobile_device_app` uploads an in-house `.ipa` from `ipa_file_source`. The tests are in `ipa_upload_acceptance_test.go` under `internal/resources/pro/mobile_device_app/` and run in the `pro` lane. They gate on `testhelpers.RequireClassicIPA`, which **skips** when `JAMFPLATFORM_ACC_CLASSIC_IPA_PATH` is unset.
+
+That skip is never promoted to a failure, locally or in a pipeline, and no `require` token covers it: the archive is a signed in-house build that cannot live in the repository, and CI does not carry one. A green `pro` lane says nothing about IPA uploads unless the variable was set, so read the lane's skip count before trusting it. A set variable naming a file that cannot be read fails.
+
+| Variable | Description |
+|---|---|
+| `JAMFPLATFORM_ACC_CLASSIC_IPA_PATH` | Path to an in-house app archive. It is the name the Jamf Platform Go SDK's own upload test reads, so one value serves both. Unset → every IPA upload test skips |
+
+What the fixture has to provide:
+
+- **Any signed or unsigned `.ipa` with a readable `Info.plist`.** Jamf Pro reads the version and bundle id from it. The tests assert that they are filled in, not what they are.
+- **No tenant fixture.** The tests wait for publication only when the tenant has a cloud distribution point, and work without one.
+- **The file is never modified.** Each test copies it into a temporary directory under a name unique to the run, because Jamf Pro holds an IPA's file name unique across the tenant. The replace-the-file step rewrites the copy's ZIP comment, which changes its digest and nothing Jamf Pro reads.
+
+`ipa_s3_source_acceptance_test.go` reads the archive from an S3 object, so it needs the cloud storage bucket as well (`JAMFPLATFORM_ACC_CLOUDSTORAGE_S3_BUCKET`, see above) and skips without either. It writes the archive to the bucket under the run's unique name, which becomes the app's IPA file name.
+
+```bash
+export JAMFPLATFORM_ACC_CLASSIC_IPA_PATH=/path/to/App.ipa
+make testacc-run RUN=TestAccResource_ProMobileApp_IPA PKG=./internal/resources/pro/mobile_device_app/
+```
+
 ### Jamf Account needs an organization-scoped integration, and therefore its own lane
 
 The `jamfplatform_account_*` family is reachable only under **organization scope**, which

@@ -8,10 +8,15 @@
 //   proclassic.DeleteMobileDeviceApplicationByID  (DELETE)
 //   proclassic.ListMobileDeviceApplications       (data source / list resource / collision check in collision.go)
 //   proclassic.GetMobileDeviceApplicationByName   (data source name lookup)
+//   proclassic.UploadFileByResourceIDTypeID       (POST /fileuploads/mobiledeviceapplicationsipa/id/{id}?FORCE_IPA_UPLOAD=true; ipa_file_source only)
+//   pro.GetCloudDistributionPointV1               (GET  /v1/cloud-distribution-point; ipa_file_source only)
+//   pro.ListCloudDistributionPointFilesV1         (GET  /v1/cloud-distribution-point/files; publication wait, ipa_file_source only)
+//   pro.RefreshCloudDistributionPointInventoryV1  (POST /v1/cloud-distribution-point/refresh-inventory; each publication poll, ipa_file_source only)
 //
 // Uniqueness: name, not enforced; duplicates stored; checked only with
 // include_unenforced. Classic trims the name on save, so the strict comparison also
-// ignores leading and trailing spaces, case and accents.
+// ignores leading and trailing spaces, case and accents. A name left for an
+// uploaded IPA to supply is unknown at plan time and is not checked.
 //
 // Status: current.
 //
@@ -42,6 +47,28 @@
 // its POST→PUT sequence re-sends the same declared scope both times. See
 // STYLE_GUIDE.md §Scope helper omission semantics.
 //
+// IPA upload: ipa_file_source uploads the binary through the Classic
+// file-uploads endpoint, always with FORCE_IPA_UPLOAD (without it the upload
+// answers 201 and publishes nothing). The upload overwrites name and display
+// name with the IPA's display name or else the file name, version and bundle id
+// from the IPA's Info.plist, os_type, and the Self Service icon, and the
+// Classic POST refuses to create an app without a name, a version and a bundle
+// id (wire-probed 2026-12-16). Create therefore POSTs with placeholders for any
+// of the three that configuration leaves out, uploads, waits for the file to
+// publish, then PUTs the plan payload, which restores the configured values and
+// sends nothing for the rest. A name left unset is not written back, so the one
+// Jamf Pro took from the IPA stays, and the name check below is skipped. The
+// PUT must follow publication: the server writes the file name into
+// name and display name a couple of seconds after the upload returns, and a
+// PUT sent before that is overwritten (wire-probed 2026-12-16). With a
+// distribution point the server also writes the name again once it has
+// processed the upload, at a moment no read reveals, so the PUT is followed by
+// reads that repair the name until it holds. The IPA's file name is
+// unique across the tenant, and a clash answers 409. Publication is confirmed
+// through the cloud distribution point inventory, matched by file name because
+// the inventory's type filter is an integer. The Classic record never shows the
+// uploaded bytes, so the digest of what was sent is kept in ipa_file_sha256.
+//
 // Delete semantics: the classic /mobiledeviceapplications DELETE returns a
 // misleading HTTP 400 on an accepted removal (maintainer-confirmed server bug).
 // The SDK no longer retries 4xx, so that 400 surfaces here. Unlike /ebooks
@@ -56,11 +83,14 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-log/tflog"
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/scope"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/uploadsource"
 )
 
 // Create creates a new Jamf Pro mobile device app. Classic POSTs to id="0"; the
@@ -73,7 +103,11 @@ func (r *MobileAppResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	createTimeout, timeoutDiags := helpers.ResolveTimeout(ctx, plan.Timeouts.IsNull(), plan.Timeouts.IsUnknown(), defaultCreateTimeout, plan.Timeouts.Create)
+	createDefault := defaultCreateTimeout
+	if helpers.IsConfiguredValue(plan.IPAFileSource) {
+		createDefault = defaultIPACreateTimeout
+	}
+	createTimeout, timeoutDiags := helpers.ResolveTimeout(ctx, plan.Timeouts.IsNull(), plan.Timeouts.IsUnknown(), createDefault, plan.Timeouts.Create)
 	resp.Diagnostics.Append(timeoutDiags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -87,14 +121,41 @@ func (r *MobileAppResource) Create(ctx context.Context, req resource.CreateReque
 		return
 	}
 
-	created, err := r.client.CreateMobileDeviceApplicationByID(createCtx, "0", payload)
+	var ipa *preparedIPA
+	createPayload := payload
+	if helpers.IsConfiguredValue(plan.IPAFileSource) {
+		pin := plannedIPAPin(plan.IPAFileVersion)
+		if err := uploadsource.Preflight(createCtx, r.sources, plan.IPAFileSource.ValueString(), pin); err != nil {
+			summary, detail := uploadsource.Problem(err, ipaSourceLabels)
+			resp.Diagnostics.AddAttributeError(ipaSourcePath, summary, detail)
+			return
+		}
+
+		var ipaDiags diag.Diagnostics
+		ipa, ipaDiags = prepareIPA(createCtx, r.sources, plan.IPAFileSource, plan.IPAFileChecksum, plan.IPAFileSHA256, pin)
+		resp.Diagnostics.Append(ipaDiags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		defer ipa.cleanup()
+
+		var placeholderDiags diag.Diagnostics
+		createPayload, placeholderDiags = buildMobileAppInput(createCtx, plan)
+		resp.Diagnostics.Append(placeholderDiags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		fillPlaceholderIdentity(createPayload, ipa.filename)
+	}
+
+	created, err := r.client.CreateMobileDeviceApplicationByID(createCtx, "0", createPayload)
 	if helpers.IsDirectoryGroupMatchConflict(err) {
 		// Bootstrap apply: the referenced directory is still coming up. Retry the
 		// POST (which carries the scope) until the group resolves. The follow-up PUT
 		// below then re-sends the same scope to an already-validated app.
 		err = helpers.RetryOnDirectoryGroupMatchConflict(createCtx, func() error {
 			var e error
-			created, e = r.client.CreateMobileDeviceApplicationByID(createCtx, "0", payload)
+			created, e = r.client.CreateMobileDeviceApplicationByID(createCtx, "0", createPayload)
 			return e
 		})
 	}
@@ -117,15 +178,40 @@ func (r *MobileAppResource) Create(ctx context.Context, req resource.CreateReque
 	// PUT to an in-house app and stores+echoes it thereafter. The full plan
 	// payload is re-sent (partial-merge, idempotent); without this the app would
 	// be left without the os_type the config declares.
+	if ipa != nil {
+		if uploadDiags := r.uploadIPA(createCtx, id, ipa); uploadDiags.HasError() {
+			r.rollbackCreate(ctx, id)
+			resp.Diagnostics.Append(uploadDiags...)
+			return
+		}
+		if waitDiags := r.waitForIPAPublication(createCtx, id, ipa.filename, ""); waitDiags.HasError() {
+			r.rollbackCreate(ctx, id)
+			resp.Diagnostics.Append(waitDiags...)
+			return
+		}
+	}
 	if err := r.client.UpdateMobileDeviceApplicationByID(createCtx, id, payload); err != nil {
 		// The POST already created the app; a failed follow-up PUT would orphan it
 		// (Terraform persists no state on a failed Create, so a retry would create
 		// a duplicate). Best-effort rollback to keep Create all-or-nothing.
-		if delErr := r.client.DeleteMobileDeviceApplicationByID(createCtx, id); delErr != nil {
-			tflog.Warn(ctx, "failed to roll back partially-created Jamf Pro mobile device app after a failed finalize PUT; it may be orphaned in the tenant", map[string]any{"id": id, "delete_error": delErr.Error()})
-		}
+		r.rollbackCreate(ctx, id)
 		resp.Diagnostics.AddError("Error finalizing created Jamf Pro mobile device app", fmt.Sprintf("the app was created (id %s) but persisting os_type via the follow-up update failed; rolled back the partial create: %s", id, helpers.APIErrorDetail(err)))
 		return
+	}
+	if ipa != nil {
+		if settleDiags := r.settleIPAName(createCtx, id, payload); settleDiags.HasError() {
+			r.rollbackCreate(ctx, id)
+			resp.Diagnostics.Append(settleDiags...)
+			return
+		}
+		plan.IPAFileSHA256 = types.StringValue(ipa.digest)
+		plan.IPAFileVersion = settleIPAVersion(plan.IPAFileVersion, ipa.marker, types.StringNull())
+	}
+	if plan.IPAFileSHA256.IsUnknown() {
+		plan.IPAFileSHA256 = types.StringNull()
+	}
+	if plan.IPAFileVersion.IsUnknown() {
+		plan.IPAFileVersion = types.StringNull()
 	}
 
 	got, err := r.client.GetMobileDeviceApplicationByID(createCtx, id)
@@ -218,6 +304,10 @@ func (r *MobileAppResource) Read(ctx context.Context, req resource.ReadRequest, 
 	// only refreshing sections the current state already tracks.
 	firstHydration := state.General == nil
 	resp.Diagnostics.Append(assignMobileAppResourceModel(readCtx, &state, got, firstHydration)...)
+	state.IPAFileSHA256 = ipaDigestAfterRead(state.IPAFileSHA256, got)
+	if state.IPAFileSHA256.IsNull() {
+		state.IPAFileVersion = types.StringNull()
+	}
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -239,7 +329,18 @@ func (r *MobileAppResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
-	updateTimeout, timeoutDiags := helpers.ResolveTimeout(ctx, plan.Timeouts.IsNull(), plan.Timeouts.IsUnknown(), defaultUpdateTimeout, plan.Timeouts.Update)
+	var recordedDigest, recordedVersion types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, ipaSHA256Path, &recordedDigest)...)
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, ipaVersionPath, &recordedVersion)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	uploadsIPA := helpers.IsConfiguredValue(plan.IPAFileSource) && (plan.IPAFileSHA256.IsUnknown() || !plan.IPAFileSHA256.Equal(recordedDigest))
+	updateDefault := defaultUpdateTimeout
+	if uploadsIPA {
+		updateDefault = defaultIPAUpdateTimeout
+	}
+	updateTimeout, timeoutDiags := helpers.ResolveTimeout(ctx, plan.Timeouts.IsNull(), plan.Timeouts.IsUnknown(), updateDefault, plan.Timeouts.Update)
 	resp.Diagnostics.Append(timeoutDiags...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -273,12 +374,52 @@ func (r *MobileAppResource) Update(ctx context.Context, req resource.UpdateReque
 		return
 	}
 
+	var ipa *preparedIPA
+	if uploadsIPA {
+		var ipaDiags diag.Diagnostics
+		pin := plannedIPAPin(plan.IPAFileVersion)
+		if err := uploadsource.Preflight(updateCtx, r.sources, plan.IPAFileSource.ValueString(), pin); err != nil {
+			summary, detail := uploadsource.Problem(err, ipaSourceLabels)
+			resp.Diagnostics.AddAttributeError(ipaSourcePath, summary, detail)
+			return
+		}
+		ipa, ipaDiags = prepareIPA(updateCtx, r.sources, plan.IPAFileSource, plan.IPAFileChecksum, plan.IPAFileSHA256, pin)
+		resp.Diagnostics.Append(ipaDiags...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		defer ipa.cleanup()
+
+		previousEntry := r.inventoryEntryID(updateCtx, plan.ID.ValueString(), ipa.filename)
+		resp.Diagnostics.Append(r.uploadIPA(updateCtx, plan.ID.ValueString(), ipa)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		resp.Diagnostics.Append(r.waitForIPAPublication(updateCtx, plan.ID.ValueString(), ipa.filename, previousEntry)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+	}
+
 	if err := helpers.RetryOnDirectoryGroupMatchConflict(updateCtx, func() error {
 		return r.client.UpdateMobileDeviceApplicationByID(updateCtx, plan.ID.ValueString(), payload)
 	}); err != nil {
 		resp.Diagnostics.AddError("Error updating Jamf Pro mobile device app", helpers.APIErrorDetail(err))
 		return
 	}
+
+	if ipa != nil {
+		resp.Diagnostics.Append(r.settleIPAName(updateCtx, plan.ID.ValueString(), payload)...)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		plan.IPAFileSHA256 = types.StringValue(ipa.digest)
+		plan.IPAFileVersion = settleIPAVersion(plan.IPAFileVersion, ipa.marker, recordedVersion)
+	}
+	if plan.IPAFileSHA256.IsUnknown() {
+		plan.IPAFileSHA256 = types.StringNull()
+	}
+	plan.IPAFileVersion = settleIPAVersion(plan.IPAFileVersion, "", recordedVersion)
 
 	got, err := r.client.GetMobileDeviceApplicationByID(updateCtx, plan.ID.ValueString())
 	if err != nil {

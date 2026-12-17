@@ -51,7 +51,8 @@ func mobileAppNamespace(client *proclassic.Client) collision.Namespace {
 }
 
 // reportNameCollision reports a name that another mobile device app already holds, when
-// include_unenforced is set.
+// include_unenforced is set. A name that is unknown at plan time, because an
+// uploaded IPA supplies it, is skipped.
 func (r *MobileAppResource) reportNameCollision(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if r.client == nil {
 		return

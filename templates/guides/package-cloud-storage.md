@@ -1,12 +1,12 @@
 ---
 page_title: "Package files from cloud storage"
 description: |-
-  Read a jamfplatform_pro_package file from Amazon S3, Azure Blob Storage or an https server that needs a credential, with change detection.
+  Read a jamfplatform_pro_package file or a jamfplatform_pro_mobile_device_app IPA from Amazon S3, Azure Blob Storage or an https server that needs a credential, with change detection.
 ---
 
 # Package files from cloud storage
 
-`package_file_source` on `jamfplatform_pro_package` reads the package file from four kinds of place:
+`package_file_source` on `jamfplatform_pro_package` and `ipa_file_source` on `jamfplatform_pro_mobile_device_app` read their file from four kinds of place. The examples and the permissions below use a package; an app's IPA is read the same way, and [In-house app IPAs](#in-house-app-ipas) lists where it differs.
 
 | Source | Example | Change shows in the plan |
 |---|---|---|
@@ -27,7 +27,7 @@ resource "jamfplatform_pro_package" "myapp" {
 
 With no further configuration, that reads the object with the AWS credentials the machine already has. An `azblob://` source does the same with the machine's Azure credentials.
 
-## Only `package_file_source`
+## Only two attributes
 
 No other attribute reads `s3://` or `azblob://`, and the provider's `file_sources` block applies to nothing else. `manifest_file_source`, `icon_file_source` on `jamfplatform_pro_icon`, `image_file_source` on `jamfplatform_pro_self_service_branding_image` and `icon_source` on `jamfplatform_pro_enrollment_customization` take a local path or an `http(s)://` URL, and refuse a cloud storage source while planning.
 
@@ -254,6 +254,27 @@ Importing a package, or moving one from a local path to cloud storage, does not 
 
 The comparison happens while planning, so the identity that runs `terraform plan` needs the same read access as the one that runs `terraform apply`. Where a pipeline plans on pull requests, that identity can learn whether an object exists, its size and its ETag. Scope it as tightly as the apply identity.
 
+## In-house app IPAs
+
+`ipa_file_source` on `jamfplatform_pro_mobile_device_app` takes the same `s3://` and `azblob://` sources, with the same credentials and the same `file_sources` block. What differs is what the provider can compare the file with: Jamf Pro does not return an uploaded IPA, so there are no hashes to check an object against.
+
+```hcl
+resource "jamfplatform_pro_mobile_device_app" "qa_build" {
+  ipa_file_source = "s3://my-builds/ios/QABuild-2026.12.1.ipa"
+
+  general = {
+    name = "QA build"
+  }
+}
+```
+
+- **Change detection.** The provider records the object's ETag in `ipa_file_source_version` and compares it on every plan, with one metadata request and no download. A changed ETag plans an upload, with `ipa_file_sha256` and the values Jamf Pro reads from the IPA as `(known after apply)`. An unchanged ETag uploads nothing, and an update to the app's settings changes the record alone.
+- **An ETag is not a checksum.** Writing the same bytes again changes it, and the file is then uploaded again, because there is no digest in Jamf Pro to compare it with. Set `ipa_file_source_checksum` to the SHA-256 of the file and an object that is rewritten with the same bytes is not uploaded again.
+- **The file name.** The app's IPA file name is the last part of the object key, and it must be unique across the tenant. Two apps cannot both read `s3://bucket/App.ipa`.
+- **Pinned to the plan.** The apply reads the object pinned to the ETag the plan recorded. An object replaced in between fails the apply with "IPA file changed since the plan", before anything is sent.
+- **Before the app exists.** The provider examines the object before it creates the app record, so a missing object or refused access leaves no app behind.
+- **Jamf Pro permissions.** Uploading needs Admin file uploads → Create, and waiting for the file to publish needs Cloud Distribution Point → Read. The full list is under **Required Jamf permissions** on the `jamfplatform_pro_mobile_device_app` resource page.
+
 ## Jamf Pro permissions
 
 To upload a package file, the API integration needs two permissions besides the package ones. Both sit under **Infrastructure**:
@@ -300,8 +321,9 @@ A signed URL is a credential. It is stored in state, and one generated on every 
 | Package file not found in cloud storage | The bucket, container or object name is wrong |
 | Package file changed since the plan | The object was replaced after planning. Run the plan again |
 | Server refused the package file download | An `https` host answered 401 or 403 to its credential |
-| Cloud storage source not supported here | The attribute is not `package_file_source` |
+| Cloud storage source not supported here | The attribute is not `package_file_source` or `ipa_file_source` |
 | Package uploaded without reading the cloud distribution point | The integration lacks Cloud Distribution Point → Read. See [Jamf Pro permissions](#jamf-pro-permissions) |
+| IPA file changed since the plan, IPA file not found in cloud storage | The same causes as for a package file, on `ipa_file_source` |
 | Package file not examined during this plan | A `file_sources` value comes from a resource that does not exist yet. The apply decides whether to upload |
 
 With `TF_LOG=DEBUG` the provider logs each object it examines and reads, by name. It logs no credential and no query string.

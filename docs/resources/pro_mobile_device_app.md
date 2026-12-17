@@ -3,13 +3,17 @@
 page_title: "jamfplatform_pro_mobile_device_app Resource - terraform-provider-jamfplatform"
 subcategory: ""
 description: |-
-  Manages a Jamf Pro mobile device app: the "App Store App" and in-house app entries under the "Mobile Device Apps" sidebar. The resource models the app's metadata only; uploading an in-house binary (IPA) is not supported. general.name, general.version and general.bundle_id are required. general.os_type is required only for in-house apps, and an App Store app carrying an itunes_store_url does not need it. Scope targets are flat sets of Jamf Pro IDs; interpolate jamfplatform_device_group.<x>.jamf_pro_id to bridge from Platform Services. iBeacon scope limitations and exclusions are not supported for mobile device apps.
+  Manages a Jamf Pro mobile device app: the "App Store App" and in-house app entries under the "Mobile Device Apps" sidebar. The resource manages the app's metadata and, when ipa_file_source is set, uploads an in-house binary (IPA). general.name, general.version and general.bundle_id are required without ipa_file_source. general.os_type is required only for in-house apps, and an App Store app carrying an itunes_store_url does not need it. Scope targets are flat sets of Jamf Pro IDs; interpolate jamfplatform_device_group.<x>.jamf_pro_id to bridge from Platform Services. iBeacon scope limitations and exclusions are not supported for mobile device apps.
   Updates are merged rather than replaced. Removing a whole optional block (scope, self_service, vpp or app_configuration) from your configuration does not clear it: Jamf Pro keeps the values you set previously. To clear a block, null its individual fields instead of deleting the block.
+  IPA upload
+  ipa_file_source is a local path, an http(s):// URL, or an s3:// or azblob:// source. The provider creates the app, uploads the file, and waits for Jamf Pro to publish it to the cloud distribution point.Jamf Pro reads general.version and general.bundle_id from the IPA, so you cannot set them with ipa_file_source. It names the app after the IPA's display name, or the file name when the IPA has none, unless you set general.name. It also sets general.os_type. A value you set for general.name or general.os_type is written back after the upload.IPA file names are unique across the tenant. Give each app's IPA a different file name.The file uploads again only when its contents change. For a local path, replacing the file shows ipa_file_sha256 changing in the plan. Changing ipa_file_source_checksum plans a new upload without reading the file. For an s3:// or azblob:// source, the provider compares the object's ETag on each plan. A change behind an unchanged URL goes unnoticed until another change to the app runs an update. The Package files from cloud storage guide ../guides/package-cloud-storage covers setup, permissions and change detection.An app that Jamf Pro reports without an IPA is uploaded again on the next apply.
   Required Jamf permissions
   Jamf lists this under Platform environment scope (preferred for new integrations) or Tenant scope. You choose an integration's scope when you create it in Jamf Account, and cannot change it afterwards. The provider names the scopes it accepts when you configure it, and for a few families that is wider than Jamf lists here. Grant the API integration the following permissions in Jamf Account — see Getting started with the Platform API https://developer.jamf.com/platform-api/reference/getting-started-with-platform-api. Category and Permission name the section and row of the permission picker; Actions are the boxes to tick within that row.
   | Category | Permission | Actions | API capability |
   |---|---|---|---|
+  | Admin file uploads | Admin file uploads | Create | `file-uploads` |
   | App lifecycle management | Apps | Create, Read, Update, Delete | `applications` |
+  | Infrastructure | Cloud Distribution Point | Read | `cloud-distribution-point` |
   Conditional permissions
   Also grant these when the configuration names a directory (LDAP or cloud identity provider) group:
   | Category | Permission | Actions | API capability |
@@ -19,9 +23,17 @@ description: |-
 
 # jamfplatform_pro_mobile_device_app (Resource)
 
-Manages a Jamf Pro mobile device app: the "App Store App" and in-house app entries under the "Mobile Device Apps" sidebar. The resource models the app's metadata only; uploading an in-house binary (IPA) is not supported. `general.name`, `general.version` and `general.bundle_id` are required. `general.os_type` is required only for in-house apps, and an App Store app carrying an `itunes_store_url` does not need it. Scope targets are flat sets of Jamf Pro IDs; interpolate `jamfplatform_device_group.<x>.jamf_pro_id` to bridge from Platform Services. iBeacon scope limitations and exclusions are not supported for mobile device apps.
+Manages a Jamf Pro mobile device app: the "App Store App" and in-house app entries under the "Mobile Device Apps" sidebar. The resource manages the app's metadata and, when `ipa_file_source` is set, uploads an in-house binary (IPA). `general.name`, `general.version` and `general.bundle_id` are required without `ipa_file_source`. `general.os_type` is required only for in-house apps, and an App Store app carrying an `itunes_store_url` does not need it. Scope targets are flat sets of Jamf Pro IDs; interpolate `jamfplatform_device_group.<x>.jamf_pro_id` to bridge from Platform Services. iBeacon scope limitations and exclusions are not supported for mobile device apps.
 
 Updates are merged rather than replaced. Removing a whole optional block (`scope`, `self_service`, `vpp` or `app_configuration`) from your configuration does not clear it: Jamf Pro keeps the values you set previously. To clear a block, null its individual fields instead of deleting the block.
+
+### IPA upload
+
+- `ipa_file_source` is a local path, an `http(s)://` URL, or an `s3://` or `azblob://` source. The provider creates the app, uploads the file, and waits for Jamf Pro to publish it to the cloud distribution point.
+- Jamf Pro reads `general.version` and `general.bundle_id` from the IPA, so you cannot set them with `ipa_file_source`. It names the app after the IPA's display name, or the file name when the IPA has none, unless you set `general.name`. It also sets `general.os_type`. A value you set for `general.name` or `general.os_type` is written back after the upload.
+- IPA file names are unique across the tenant. Give each app's IPA a different file name.
+- The file uploads again only when its contents change. For a local path, replacing the file shows `ipa_file_sha256` changing in the plan. Changing `ipa_file_source_checksum` plans a new upload without reading the file. For an `s3://` or `azblob://` source, the provider compares the object's ETag on each plan. A change behind an unchanged URL goes unnoticed until another change to the app runs an update. The [Package files from cloud storage guide](../guides/package-cloud-storage) covers setup, permissions and change detection.
+- An app that Jamf Pro reports without an IPA is uploaded again on the next apply.
 
 **Required Jamf permissions**
 
@@ -29,7 +41,9 @@ Jamf lists this under **Platform environment** scope (preferred for new integrat
 
 | Category | Permission | Actions | API capability |
 |---|---|---|---|
+| Admin file uploads | Admin file uploads | Create | `file-uploads` |
 | App lifecycle management | Apps | Create, Read, Update, Delete | `applications` |
+| Infrastructure | Cloud Distribution Point | Read | `cloud-distribution-point` |
 
 **Conditional permissions**
 
@@ -157,6 +171,27 @@ resource "jamfplatform_pro_mobile_device_app" "manual" {
     itunes_store_url = "https://apps.apple.com/us/app/jamf-parent/id1458797105"
   }
 }
+
+# An in-house app uploaded from a .ipa. The source is a local path, an https
+# URL, or an s3:// or azblob:// object, which the provider reads with the
+# credentials the machine already has. Jamf Pro reads the name, version and
+# bundle ID from the file, so none is set here; set general.name to use a
+# different name. The file name must be unique across the tenant, so give each
+# app's file its own name. Replacing the file at the same path, or the object
+# behind an s3:// or azblob:// source, uploads it again on the next apply.
+resource "jamfplatform_pro_mobile_device_app" "qa_build" {
+  ipa_file_source = "s3://my-builds/ios/QABuild-2026.12.1.ipa"
+
+  general = {
+    allow_user_to_delete = true
+  }
+
+  scope = {
+    targets = {
+      mobile_device_group_ids = [jamfplatform_device_group.field_ipads.jamf_pro_id]
+    }
+  }
+}
 ```
 
 <!-- schema generated by tfplugindocs -->
@@ -164,11 +199,13 @@ resource "jamfplatform_pro_mobile_device_app" "manual" {
 
 ### Required
 
-- `general` (Attributes) General settings. `name`, `version`, and `bundle_id` are required; `os_type` is required only for in-house apps. Read-only fields (`description`, `category_name`, `site_name`, `id`) are returned by Jamf Pro. The app's display name always equals `name`, so it is not modeled separately. (see [below for nested schema](#nestedatt--general))
+- `general` (Attributes) General settings. `name`, `version` and `bundle_id` are required without `ipa_file_source`, and Jamf Pro supplies them from the IPA with one; `os_type` is required only for in-house apps. Read-only fields (`description`, `category_name`, `site_name`, `id`) are returned by Jamf Pro. The app's display name always equals `name`, so it is not modeled separately. (see [below for nested schema](#nestedatt--general))
 
 ### Optional
 
 - `app_configuration` (Attributes) Managed-app configuration. `preferences` carries the app-configuration plist; CRLF and LF newlines are treated as equivalent so an import or admin-UI edit does not permadiff against an LF-authored config. (see [below for nested schema](#nestedatt--app_configuration))
+- `ipa_file_source` (String) Source of the in-house app's `.ipa` file: a local path, an `http(s)://` URL, `s3://bucket/key` or `azblob://account/container/blob`. The provider reads `s3://` and `azblob://` sources with the credentials in the provider's `file_sources` block, or with the machine's own AWS or Azure credentials when there is none. Setting it uploads the file on create and again when its contents change. Conflicts with `general.version`, `general.bundle_id`, `general.external_url` and `general.host_externally = true`. The file name must be unique across the tenant.
+- `ipa_file_source_checksum` (String) SHA-256 hex digest of the file. The provider checks the file against it before uploading. A mismatch fails the apply and creates or changes nothing. Changing the value plans a new upload without reading the file. Requires `ipa_file_source`.
 - `scope` (Attributes) App scope. Each category is independently owned: declare it (including `[]`, which clears it) and Terraform manages its members; omit it and it stays as configured outside Terraform, preserved across updates. Targets are flat sets of Jamf Pro IDs; interpolate `jamfplatform_device_group.<x>.jamf_pro_id` to bridge from Platform Services. Setting `all_mobile_devices = true` forbids `mobile_device_ids`, `mobile_device_group_ids`, `building_ids` and `department_ids`. Setting `all_jss_users = true` forbids `user_ids` and `user_group_ids`. iBeacon limitations and exclusions are not supported for mobile device apps. (see [below for nested schema](#nestedatt--scope))
 - `self_service` (Attributes) Self Service integration. Relevant when `general.deployment_type` is `Make Available in Self Service`. (see [below for nested schema](#nestedatt--self_service))
 - `timeouts` (Attributes) (see [below for nested schema](#nestedatt--timeouts))
@@ -177,24 +214,21 @@ resource "jamfplatform_pro_mobile_device_app" "manual" {
 ### Read-Only
 
 - `id` (String) App ID assigned by Jamf Pro.
+- `ipa_file_sha256` (String) Digest of the file last uploaded from `ipa_file_source`, as `sha256:` plus the hex digest. It is `ipa_file_source_checksum` when set, and the digest of the local file otherwise. Read-only.
+- `ipa_file_source_version` (String) ETag of the cloud storage object the IPA was last read from, prefixed `etag:`. Set for `s3://` and `azblob://` sources and empty for any other. The provider compares it with the object on each plan to detect a change, and clears it when Jamf Pro reports the app without an IPA. It is not a checksum: writing the same bytes again changes it and uploads the file again. Read-only.
 
 <a id="nestedatt--general"></a>
 ### Nested Schema for `general`
 
-Required:
-
-- `bundle_id` (String) App bundle identifier (e.g. `com.apple.Maps`). Required on create.
-- `name` (String) App display name. Must be unique within the tenant; also used as the app's display name in Self Service.
-- `version` (String) App version string.
-
 Optional:
 
 - `allow_user_to_delete` (Boolean) Allow the user to delete the managed app. Omit to leave the current value untouched; set `true`/`false` to change it.
+- `bundle_id` (String) App bundle identifier (e.g. `com.apple.Maps`). Required without `ipa_file_source`. With one, Jamf Pro reads the bundle identifier from the IPA and you cannot set it.
 - `category_id` (String) Jamf Pro category ID. Set `-1` to clear the category. Removing the attribute from the configuration leaves the current value untouched; it does not clear the category.
 - `deploy_as_managed_app` (Boolean) Deploy as a managed app (enables managed-app capabilities such as app configuration). Omit to leave the current value untouched; set `true`/`false` to change it.
 - `deploy_automatically` (Boolean) Automatically push the app to in-scope devices. Omit to leave the current value untouched; set `true`/`false` to change it.
-- `external_url` (String) External / in-house hosting URL. Independent of the App Store URL; setting it flips `host_externally` to true server-side. Omit to leave the current value untouched.
-- `host_externally` (Boolean) Host the app externally (in-house hosting). Flips to true automatically when an `external_url` or App Store URL is set. Omit to leave the current value untouched; set `true`/`false` to change it.
+- `external_url` (String) External / in-house hosting URL. Independent of the App Store URL; setting it flips `host_externally` to true server-side. Cannot be combined with `ipa_file_source`. Omit to leave the current value untouched.
+- `host_externally` (Boolean) Host the app externally (in-house hosting). Flips to true automatically when an `external_url` or App Store URL is set. Cannot be `true` with `ipa_file_source`. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `is_free` (Boolean) Whether the app is free. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `itunes_country_region` (String) Two-letter App Store country/region code used to resolve store metadata. Omit to leave the current value untouched.
 - `itunes_store_url` (String) Canonical App Store (iTunes) URL. Setting it also populates the deprecated `url` mirror server-side. Omit to leave the current value untouched.
@@ -202,12 +236,14 @@ Optional:
 - `keep_app_updated_on_devices` (Boolean) Automatically update the app on managed devices when a new version ships. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `keep_description_and_icon_up_to_date` (Boolean) Keep the app description and icon in sync with the App Store listing. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `make_available_after_install` (Boolean) Make the app available in Self Service after it is installed automatically. Omit to leave the current value untouched; set `true`/`false` to change it.
-- `os_type` (String) Operating system the app targets. One of `iOS` or `tvOS`. Required for in-house apps; App Store apps (those with an `itunes_store_url`) do not need it.
+- `name` (String) App name, shown in Self Service. Must be unique within the tenant. Required without `ipa_file_source`. With one, Jamf Pro takes the name from the IPA unless you set it.
+- `os_type` (String) Operating system the app targets. One of `iOS` or `tvOS`. Required for in-house apps; App Store apps (those with an `itunes_store_url`) do not need it. With `ipa_file_source`, Jamf Pro sets it from the IPA unless you set it.
 - `prevent_backup_of_app_data` (Boolean) Prevent the app's data from being backed up to iCloud / iTunes. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `remove_app_when_mdm_profile_is_removed` (Boolean) Remove the app from a device when its MDM profile is removed. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `require_network_tethered` (Boolean) Require a network-tethered connection to install. Relevant for automatically-deployed apps. Omit to leave the current value untouched; set `true`/`false` to change it.
 - `site_id` (String) Jamf Pro site ID scoping the app. Set `-1` to clear the site. Removing the attribute from the configuration leaves the current value untouched; it does not clear the site.
 - `take_over_management` (Boolean) Take over management of the app if it is already installed unmanaged. Omit to leave the current value untouched; set `true`/`false` to change it.
+- `version` (String) App version string. Required without `ipa_file_source`. With one, Jamf Pro reads the version from the IPA and you cannot set it.
 
 Read-Only:
 
