@@ -136,8 +136,8 @@ func flattenDeviceGroupCriteria(criteria []devicegroups.DeviceGroupCriteriaRepre
 			Operator:              operator,
 			AttributeValue:        attributeValue,
 			JoinType:              joinType,
-			HasOpeningParenthesis: helpers.ReconcileOptionalBoolPointer(c.HasOpeningParenthesis, prev.HasOpeningParenthesis),
-			HasClosingParenthesis: helpers.ReconcileOptionalBoolPointer(c.HasClosingParenthesis, prev.HasClosingParenthesis),
+			HasOpeningParenthesis: helpers.BoolPointerValueOrNull(c.HasOpeningParenthesis),
+			HasClosingParenthesis: helpers.BoolPointerValueOrNull(c.HasClosingParenthesis),
 		}
 	}
 	return result

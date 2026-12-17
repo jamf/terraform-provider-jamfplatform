@@ -14,6 +14,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/identityschema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
@@ -193,10 +194,14 @@ func (r *DeviceGroupResource) Schema(ctx context.Context, req resource.SchemaReq
 						"has_opening_parenthesis": schema.BoolAttribute{
 							MarkdownDescription: "Whether the criterion begins a parenthetical grouping.",
 							Optional:            true,
+							Computed:            true,
+							PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseNonNullStateForUnknown()},
 						},
 						"has_closing_parenthesis": schema.BoolAttribute{
 							MarkdownDescription: "Whether the criterion ends a parenthetical grouping.",
 							Optional:            true,
+							Computed:            true,
+							PlanModifiers:       []planmodifier.Bool{boolplanmodifier.UseNonNullStateForUnknown()},
 						},
 					},
 				},

@@ -419,6 +419,53 @@ func TestAccResource_DeviceGroup_ImportStateSmartWithDescription(t *testing.T) {
 	})
 }
 
+func TestAccResource_DeviceGroup_ImportStateSmartWithParentheses(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	const addr = "jamfplatform_device_group.grouped"
+	config := fmt.Sprintf(`
+		resource "jamfplatform_device_group" "grouped" {
+			name        = %q
+			group_type  = "smart"
+			device_type = "computer"
+			criteria = [
+				{
+					order = 0
+					criteria = "Serial Number"
+					operator = "is"
+					value = "C02IMPORT0001"
+					has_opening_parenthesis = true
+					has_closing_parenthesis = false
+				},
+				{
+					order = 1
+					criteria = "Serial Number"
+					operator = "is"
+					value = "C02IMPORT0002"
+					and_or = "or"
+					has_opening_parenthesis = false
+					has_closing_parenthesis = true
+				}
+			]
+		}
+	`, "tf-acc-import-parens-"+testhelpers.RunSuffix())
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDeviceGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "criteria.0.has_opening_parenthesis", "true"),
+					resource.TestCheckResourceAttr(addr, "criteria.1.has_closing_parenthesis", "true"),
+				),
+			},
+			{ResourceName: addr, ImportState: true, ImportStateVerify: true, ImportStatePersist: true},
+			{Config: config, PlanOnly: true},
+		},
+	})
+}
+
 func TestAccDataSource_DeviceGroup(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	testhelpers.SkipUnlessProGroupsReadable(t)
