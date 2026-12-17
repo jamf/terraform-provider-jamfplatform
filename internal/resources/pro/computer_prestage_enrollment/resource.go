@@ -697,7 +697,7 @@ func accountSettingsSchema() schema.SingleNestedAttribute {
 			},
 			"prefill_primary_account_info_feature_enabled": optBool("**\"Pre-fill primary account information\"** in the Jamf Pro admin UI."),
 			"prefill_type": schema.StringAttribute{
-				MarkdownDescription: fmt.Sprintf("**\"Information Type\"** in the Jamf Pro admin UI: how prefill values are populated. One of %v. `\"CUSTOM\"` requires `prefill_account_full_name` and `prefill_account_user_name`; `\"DEVICE_OWNER\"` populates from the assigning user.", prefillTypeValues),
+				MarkdownDescription: fmt.Sprintf("**\"Information Type\"** in the Jamf Pro admin UI: how prefill values are populated. One of %v. `\"CUSTOM\"` requires `prefill_account_full_name` and `prefill_account_user_name` unless prefill is explicitly disabled or `user_account_type` is `\"SKIP\"`. `\"DEVICE_OWNER\"` populates from the assigning user.", prefillTypeValues),
 				Optional:            true,
 				Computed:            true,
 				Validators: []validator.String{
