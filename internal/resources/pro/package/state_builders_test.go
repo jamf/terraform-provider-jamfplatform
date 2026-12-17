@@ -10,6 +10,34 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 )
 
+func TestAssignPackageResourceModel_CreateAndImportBooleans(t *testing.T) {
+	p := &pro.Package{
+		FileName: "example.pkg", FillExistingUsers: new(true), Swu: new(false),
+		SelfHealNotify: new(false), Indexed: new(true),
+	}
+	state := PackageResourceModel{ID: types.StringValue("42")}
+	if diags := assignPackageResourceModel(&state, p); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if !state.FillExistingUsers.Equal(types.BoolValue(true)) || !state.AvailableInSoftwareUpdate.Equal(types.BoolValue(false)) ||
+		!state.SelfHealNotify.Equal(types.BoolValue(false)) || !state.Indexed.Equal(types.BoolValue(true)) {
+		t.Error("import must preserve both true and false package flags")
+	}
+
+	plan := PackageResourceModel{
+		FileName:          types.StringValue(p.FileName),
+		FillExistingUsers: types.BoolUnknown(), AvailableInSoftwareUpdate: types.BoolUnknown(),
+		SelfHealNotify: types.BoolUnknown(), Indexed: types.BoolUnknown(),
+	}
+	if diags := assignPackageResourceModel(&plan, p); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if !plan.FillExistingUsers.Equal(state.FillExistingUsers) || !plan.AvailableInSoftwareUpdate.Equal(state.AvailableInSoftwareUpdate) ||
+		!plan.SelfHealNotify.Equal(state.SelfHealNotify) || !plan.Indexed.Equal(state.Indexed) {
+		t.Error("create and import must store the same package flags")
+	}
+}
+
 func TestAssignPackageResourceModel_NilResponse(t *testing.T) {
 	var state PackageResourceModel
 	diags := assignPackageResourceModel(&state, nil)

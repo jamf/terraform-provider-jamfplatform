@@ -21,6 +21,9 @@ import (
 // per §12.2: the server returns `""` when the field is unset, and we want
 // state to land on null in that case rather than carrying a tombstone empty
 // string the next plan would treat as drift.
+//
+// Both optional+computed flags and both read-only flags reflect the server
+// value so unknown create plans and ID-only imports produce identical state.
 func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) diag.Diagnostics {
 	if p == nil {
 		return diag.Diagnostics{
@@ -51,9 +54,8 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 	state.FillUserTemplate = types.BoolValue(p.FillUserTemplate)
 	state.RebootRequired = types.BoolValue(p.RebootRequired)
 
-	// Pointer bools: reconcile so server `nil` collapses to null.
-	state.FillExistingUsers = helpers.ReconcileOptionalBoolPointer(p.FillExistingUsers, state.FillExistingUsers)
-	state.AvailableInSoftwareUpdate = helpers.ReconcileOptionalBoolPointer(p.Swu, state.AvailableInSoftwareUpdate)
+	state.FillExistingUsers = helpers.BoolPointerValueOrNull(p.FillExistingUsers)
+	state.AvailableInSoftwareUpdate = helpers.BoolPointerValueOrNull(p.Swu)
 
 	state.OSRequirements = helpers.ReconcileOptionalStringPointer(p.OsRequirements, state.OSRequirements)
 
@@ -70,9 +72,9 @@ func assignPackageResourceModel(state *PackageResourceModel, p *pro.Package) dia
 	state.InstallLanguage = helpers.ReconcileOptionalStringPointer(p.InstallLanguage, state.InstallLanguage)
 	state.ParentPackageID = helpers.ReconcileOptionalStringPointer(p.ParentPackageID, state.ParentPackageID)
 	state.SelfHealingAction = helpers.ReconcileOptionalStringPointer(p.SelfHealingAction, state.SelfHealingAction)
-	state.SelfHealNotify = helpers.ReconcileOptionalBoolPointer(p.SelfHealNotify, state.SelfHealNotify)
+	state.SelfHealNotify = helpers.BoolPointerValueOrNull(p.SelfHealNotify)
 	state.CloudTransferStatus = helpers.ReconcileOptionalStringPointer(p.CloudTransferStatus, state.CloudTransferStatus)
-	state.Indexed = helpers.ReconcileOptionalBoolPointer(p.Indexed, state.Indexed)
+	state.Indexed = helpers.BoolPointerValueOrNull(p.Indexed)
 	state.Format = helpers.ReconcileOptionalStringPointer(p.Format, state.Format)
 
 	return nil
