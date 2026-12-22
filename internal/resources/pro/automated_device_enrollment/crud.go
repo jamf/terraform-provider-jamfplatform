@@ -8,6 +8,7 @@
 //   pro.ReplaceDeviceEnrollmentTokenV1
 //   pro.DeleteDeviceEnrollmentV1
 //   pro.GetLatestDeviceEnrollmentSyncV1                    (Create / token-rotation sync wait)
+//   pro.GetDeviceEnrollmentPublicKeyV1                     (plan-time token recipient check)
 //
 // The metadata update has never been probed for merge-versus-replace. Omitting
 // site_id or supervision_identity_id preserves the stored value because both
@@ -21,7 +22,6 @@ package automated_device_enrollment
 
 import (
 	"context"
-	"encoding/base64"
 	"fmt"
 	"strings"
 	"time"
@@ -43,9 +43,10 @@ import (
 // the partially-created instance so Terraform either fully succeeds or leaves
 // no resource behind.
 //
-// `server_token` is `WriteOnly`, so the plaintext base64 value is pulled from
-// `req.Config` (not `req.Plan`). The provider TrimSpaces the supplied string
-// and then base64-decodes it to raw bytes before calling the SDK.
+// `server_token` is `WriteOnly`, so the plaintext value is pulled from
+// `req.Config` (not `req.Plan`). It is either the raw `.p7m` file or its
+// base64 encoding, and `decodeToken` turns both into the same bytes before
+// calling the SDK.
 func (r *AutomatedDeviceEnrollmentResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan AutomatedDeviceEnrollmentResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -378,27 +379,19 @@ func waitForAdeSync(ctx context.Context, client *pro.Client, id string) diag.Dia
 	}
 }
 
-// decodeServerToken TrimSpaces the user-supplied base64 string and decodes it
-// into the raw `[]byte` shape expected by `pro.DeviceEnrollmentToken.EncodedToken`.
-// A decode failure surfaces as a `Diagnostics` error so callers can
-// short-circuit before hitting the SDK.
+// decodeServerToken turns the configured server_token into the bytes
+// `pro.DeviceEnrollmentToken.EncodedToken` carries. The configuration
+// validator has already checked the value, so a failure here is the defence
+// for a value that reached the apply unchecked, an unknown at plan time. A
+// failure surfaces as a `Diagnostics` error so callers can short-circuit
+// before hitting the SDK.
 func decodeServerToken(raw string) ([]byte, diag.Diagnostics) {
 	var diags diag.Diagnostics
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		diags.AddError(
-			"Invalid Automated Device Enrollment server token",
-			"`server_token` is empty after trimming whitespace. Supply the base64-encoded contents of the `.p7m` token downloaded from Apple Business Manager / Apple School Manager.",
-		)
-		return nil, diags
-	}
-	decoded, err := base64.StdEncoding.DecodeString(trimmed)
+	token, err := decodeToken(raw)
 	if err != nil {
-		diags.AddError(
-			"Invalid Automated Device Enrollment server token",
-			fmt.Sprintf("`server_token` is not valid base64: %s. Supply the base64-encoded contents of the `.p7m` token downloaded from Apple Business Manager / Apple School Manager.", helpers.APIErrorDetail(err)),
-		)
+		diags.AddError("Invalid Automated Device Enrollment server token",
+			fmt.Sprintf("`server_token` is not a valid server token: %s. %s", helpers.APIErrorDetail(err), serverTokenSupplyHint))
 		return nil, diags
 	}
-	return decoded, diags
+	return token.payload, diags
 }
