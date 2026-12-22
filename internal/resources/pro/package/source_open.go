@@ -5,7 +5,6 @@ package pkg
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -18,83 +17,31 @@ import (
 
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/files"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/filesources"
-	"github.com/jamf/terraform-provider-jamfplatform/internal/common/helpers"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/uploadsource"
 )
 
+// packageSourceLabels words the shared source diagnostics for package_file_source.
+var packageSourceLabels = uploadsource.Labels{
+	Noun:        "package file",
+	Attribute:   "package_file_source",
+	OpenSummary: openProblemSummary,
+}
+
 // openPackageSource resolves package_file_source into a seekable file for the
-// disk-staging upload path. It returns the file, the file name to fall back
-// to, the store's marker for the bytes in the file, and a cleanup the caller
-// must run.
-//
-// A local path and an http(s) URL go to files.OpenUploadSource, as they always
-// have, and have no marker. The one URL that does not is an https URL whose
-// host has a credential in the provider's file_sources.https list: the
-// resolver downloads it, sending the credential to that host alone. It has no
-// marker either. An s3:// or azblob:// source is copied to a
-// temporary file by the provider's cloud storage resolver, with the
-// credentials the file_sources block resolves to. A nil resolver refuses such
-// a source with a named error, so it never falls through to the local-path
-// branch and fails as a missing file.
-//
-// pin is the marker the plan recorded for a cloud storage object, or empty
-// when the plan could not examine it. A pinned read fails with
-// filesources.ErrChanged when the object has been replaced since. After a
-// pinned read the marker returned is the pin itself, not the store's echo of
-// it: the read succeeding is the store's word that they name the same bytes,
-// and a store that spells an ETag differently on its two responses must not
-// make state disagree with a marker the plan showed as known.
-//
-// manifest_file_source does not come through here. It reads a local path or a
-// URL only, and its schema validator turns the cloud schemes away.
+// disk-staging upload path: the file, the file name to fall back to, the
+// store's marker for the bytes in the file, and a cleanup the caller must run.
+// It is uploadsource.Open, which documents the dispatch over the kinds of
+// source and how a pin is honoured.
 func openPackageSource(ctx context.Context, sources *filesources.Resolver, src, pin string) (*os.File, string, string, func(), error) {
-	if sources.Authenticated(src) {
-		staged, cleanup, err := sources.StageURL(ctx, src, files.DefaultMaxBytes)
-		if err != nil {
-			return nil, "", "", cleanup, err
-		}
-		return staged.File, staged.Filename, "", cleanup, nil
-	}
-	if !filesources.Native(src) {
-		file, filename, cleanup, err := files.OpenUploadSource(ctx, src, files.DefaultMaxBytes)
-		return file, filename, "", cleanup, err
-	}
-	staged, cleanup, err := sources.Stage(ctx, src, pin, files.DefaultMaxBytes)
-	if err != nil {
-		return nil, "", "", cleanup, err
-	}
-	if pin != "" {
-		return staged.File, staged.Filename, pin, cleanup, nil
-	}
-	return staged.File, staged.Filename, staged.Marker, cleanup, nil
+	return uploadsource.Open(ctx, sources, src, pin)
 }
 
 // preflightSource examines a cloud storage source before Create makes the
-// package record, and refuses what the read that follows would refuse: an
-// object that is missing, out of reach, over the size limit, or no longer the
-// one the plan recorded.
-//
-// Create makes the record first, because the upload needs its ID, and a source
-// that then fails to open leaves a record with no state behind it. The next
-// apply collides with that record's name. A plan that could not examine the
-// object defers to the apply, so a mistyped object name arrives here; one
-// metadata request before the record exists turns it into a clean failure. It
-// is the same reasoning as preflightUploadDestination. A local path or a URL
-// is not examined: that path is unchanged.
+// package record, so an object that is missing, out of reach, over the size
+// limit or no longer the one the plan recorded leaves no record behind. See
+// uploadsource.Preflight.
 func preflightSource(ctx context.Context, sources *filesources.Resolver, src, pin string) error {
-	if !filesources.Native(src) {
-		return nil
-	}
-	attributes, err := sources.Stat(ctx, src)
-	if err != nil {
-		return err
-	}
-	if pin != "" && attributes.Marker != pin {
-		return fmt.Errorf("%w: %s", filesources.ErrChanged, files.RedactSource(src))
-	}
-	if attributes.Size > files.DefaultMaxBytes {
-		return fmt.Errorf("%w: %d bytes, over the %d byte limit", filesources.ErrTooLarge, attributes.Size, files.DefaultMaxBytes)
-	}
-	return nil
+	return uploadsource.Preflight(ctx, sources, src, pin)
 }
 
 // openPackageURLStream opens a source for the streaming upload path and
@@ -291,25 +238,7 @@ func sameAsRecorded(native bool, recorded, local fileDigests, recordedSize strin
 // diagnostic. The kinds a user can act on each get their own summary; the
 // rest keep the general one.
 func sourceProblem(err error) (summary, detail string) {
-	detail = helpers.APIErrorDetail(err)
-	switch {
-	case errors.Is(err, filesources.ErrChanged):
-		return "Package file changed since the plan",
-			"The object behind package_file_source was replaced after Terraform planned this change, so the plan no longer describes it, and the apply stopped without sending the replacement. Run the plan again."
-	case errors.Is(err, filesources.ErrCredentials):
-		return "Cannot authenticate to cloud storage", detail
-	case errors.Is(err, filesources.ErrAccessDenied):
-		return "Cloud storage refused access to the package file", detail
-	case errors.Is(err, filesources.ErrNotFound):
-		return "Package file not found in cloud storage", detail
-	case errors.Is(err, filesources.ErrUnauthorized):
-		return "Server refused the package file download", detail
-	case errors.Is(err, filesources.ErrTooLarge):
-		return "Package file is over the upload size limit", detail
-	case errors.Is(err, filesources.ErrNotConfigured), errors.Is(err, filesources.ErrNoDriver), errors.Is(err, filesources.ErrNoSize):
-		return "Cloud storage source cannot be read", detail
-	}
-	return openProblemSummary, detail
+	return uploadsource.Problem(err, packageSourceLabels)
 }
 
 // openProblemSummary is the summary for a source failure with no name of its

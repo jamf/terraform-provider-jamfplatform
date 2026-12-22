@@ -113,3 +113,24 @@ resource "jamfplatform_pro_mobile_device_app" "manual" {
     itunes_store_url = "https://apps.apple.com/us/app/jamf-parent/id1458797105"
   }
 }
+
+# An in-house app uploaded from a .ipa. The source is a local path, an https
+# URL, or an s3:// or azblob:// object, which the provider reads with the
+# credentials the machine already has. Jamf Pro reads the name, version and
+# bundle ID from the file, so none is set here; set general.name to use a
+# different name. The file name must be unique across the tenant, so give each
+# app's file its own name. Replacing the file at the same path, or the object
+# behind an s3:// or azblob:// source, uploads it again on the next apply.
+resource "jamfplatform_pro_mobile_device_app" "qa_build" {
+  ipa_file_source = "s3://my-builds/ios/QABuild-2026.12.1.ipa"
+
+  general = {
+    allow_user_to_delete = true
+  }
+
+  scope = {
+    targets = {
+      mobile_device_group_ids = [jamfplatform_device_group.field_ipads.jamf_pro_id]
+    }
+  }
+}

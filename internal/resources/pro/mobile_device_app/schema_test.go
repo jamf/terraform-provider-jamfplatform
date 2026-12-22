@@ -36,7 +36,7 @@ func TestMobileAppResource_Schema(t *testing.T) {
 	}
 
 	s := resp.Schema
-	for _, name := range []string{"id", "general", "scope", "self_service", "vpp", "app_configuration", "timeouts"} {
+	for _, name := range []string{"id", "general", "scope", "self_service", "vpp", "app_configuration", "ipa_file_source", "ipa_file_source_checksum", "ipa_file_sha256", "timeouts"} {
 		if _, ok := s.Attributes[name]; !ok {
 			t.Errorf("missing top-level attribute %q", name)
 		}
@@ -59,9 +59,17 @@ func TestMobileAppResource_Schema(t *testing.T) {
 			t.Errorf("general missing %q", name)
 			continue
 		}
-		if !a.IsRequired() {
-			t.Errorf("general.%s must be required", name)
+		if a.IsRequired() || !a.IsOptional() || !a.IsComputed() {
+			t.Errorf("general.%s must be Optional+Computed so an IPA can supply it", name)
 		}
+	}
+	for _, name := range []string{"ipa_file_source", "ipa_file_source_checksum"} {
+		if a := s.Attributes[name]; a.IsRequired() || !a.IsOptional() || a.IsComputed() {
+			t.Errorf("%s must be Optional only", name)
+		}
+	}
+	if a := s.Attributes["ipa_file_sha256"]; a.IsRequired() || a.IsOptional() || !a.IsComputed() {
+		t.Error("ipa_file_sha256 must be computed-only")
 	}
 	// os_type is Optional+Computed: only required for in-house apps, which the
 	// server enforces with a 409 — the schema does not force it.

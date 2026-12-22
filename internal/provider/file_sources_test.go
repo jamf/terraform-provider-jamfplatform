@@ -337,9 +337,9 @@ func TestFileSourcesSecretsAreSensitive(t *testing.T) {
 	}
 }
 
-func TestFileSourcesDescriptionNamesItsOneConsumer(t *testing.T) {
+func TestFileSourcesDescriptionNamesItsConsumers(t *testing.T) {
 	description := providerSchema(t).Attributes["file_sources"].GetMarkdownDescription()
-	for _, want := range []string{"`package_file_source`", "`jamfplatform_pro_package`", "no other attribute"} {
+	for _, want := range []string{"`package_file_source`", "`jamfplatform_pro_package`", "`ipa_file_source`", "`jamfplatform_pro_mobile_device_app`", "no other attribute"} {
 		if !strings.Contains(description, want) {
 			t.Errorf("the file_sources description must say %s", want)
 		}

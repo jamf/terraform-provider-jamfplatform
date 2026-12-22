@@ -72,3 +72,91 @@ func (v requiresMakeAvailableAfterInstall) ValidateString(ctx context.Context, r
 		fmt.Sprintf("%s requires general.make_available_after_install to be true. Jamf Pro discards the label otherwise, and never returns it. Set general.make_available_after_install = true, or remove this attribute.", req.Path),
 	)
 }
+
+// requiredWithoutIPASource is the attribute-level validator for general.name,
+// general.version and general.bundle_id. Jamf Pro reads all three from an
+// uploaded IPA, so they are required only while ipa_file_source is absent, which
+// is a rule about the value of another attribute and so cannot be an
+// off-the-shelf validator: stringvalidator.AlsoRequires asserts only that a
+// sibling is present.
+//
+// It defers when either side is unknown. An unknown value is not resolvable yet,
+// and a required-when check that reads it as absent would make the resource
+// unusable from a variable or another resource's output. The rule that the two
+// attributes may not be set while a source is set is
+// stringvalidator.ConflictsWith, on version and bundle_id themselves. name is
+// not in that rule: with a source it may be set, to override the name Jamf Pro
+// takes from the IPA.
+type requiredWithoutIPASource struct{}
+
+var _ validator.String = requiredWithoutIPASource{}
+
+func (requiredWithoutIPASource) Description(_ context.Context) string {
+	return "is required unless ipa_file_source is set"
+}
+
+func (v requiredWithoutIPASource) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (requiredWithoutIPASource) ValidateString(ctx context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsUnknown() || !req.ConfigValue.IsNull() {
+		return
+	}
+
+	var source types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, ipaSourcePath, &source)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if source.IsUnknown() || !source.IsNull() {
+		return
+	}
+
+	resp.Diagnostics.AddAttributeError(
+		req.Path,
+		"Missing Required Attribute",
+		fmt.Sprintf("%s is required when ipa_file_source is not set. With a source, Jamf Pro takes it from the IPA.", req.Path),
+	)
+}
+
+// hostExternallyConflictsWithIPASource is the attribute-level validator for
+// general.host_externally. An uploaded IPA is hosted by Jamf Pro, so the rule
+// fires only when the flag is true: an explicit false is the same answer the
+// upload gives, and stringvalidator.ConflictsWith would reject it.
+//
+// The error lands on ipa_file_source, the attribute the user removes or keeps.
+// An unknown or absent source defers, since a forbidden-when check reads unknown
+// as absent.
+type hostExternallyConflictsWithIPASource struct{}
+
+var _ validator.Bool = hostExternallyConflictsWithIPASource{}
+
+func (hostExternallyConflictsWithIPASource) Description(_ context.Context) string {
+	return "when set to true, conflicts with ipa_file_source"
+}
+
+func (v hostExternallyConflictsWithIPASource) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (hostExternallyConflictsWithIPASource) ValidateBool(ctx context.Context, req validator.BoolRequest, resp *validator.BoolResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() || !req.ConfigValue.ValueBool() {
+		return
+	}
+
+	var source types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, ipaSourcePath, &source)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if source.IsNull() || source.IsUnknown() {
+		return
+	}
+
+	resp.Diagnostics.AddAttributeError(
+		ipaSourcePath,
+		"Invalid Attribute Combination",
+		fmt.Sprintf("Jamf Pro hosts an uploaded IPA, so ipa_file_source cannot be combined with %s = true. Remove one of them.", req.Path),
+	)
+}
