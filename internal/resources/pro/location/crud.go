@@ -61,7 +61,7 @@ func (r *VolumePurchasingLocationResource) Create(ctx context.Context, req resou
 	if trimmedToken == "" {
 		resp.Diagnostics.AddError(
 			"Invalid Volume Purchasing service token",
-			"`service_token` is empty after trimming whitespace. Supply the base64 contents of the `.vpptoken` file downloaded from Apple Business Manager / Apple School Manager.",
+			"`service_token` is empty after trimming whitespace. Supply the base64 contents of the `.vpptoken` file downloaded from Apple School Manager or Apple Business.",
 		)
 		return
 	}
@@ -238,7 +238,7 @@ func (r *VolumePurchasingLocationResource) Update(ctx context.Context, req resou
 		if trimmedToken == "" {
 			resp.Diagnostics.AddError(
 				"Invalid Volume Purchasing service token",
-				"`service_token` is empty after trimming whitespace. Supply the base64 contents of the `.vpptoken` file downloaded from Apple Business Manager / Apple School Manager.",
+				"`service_token` is empty after trimming whitespace. Supply the base64 contents of the `.vpptoken` file downloaded from Apple School Manager or Apple Business.",
 			)
 			return
 		}

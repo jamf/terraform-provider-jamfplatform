@@ -39,6 +39,6 @@ func requireServiceTokenOnCreate(ctx context.Context, req resource.ModifyPlanReq
 	resp.Diagnostics.AddAttributeError(path.Root("service_token"),
 		"Missing service token",
 		"A new Volume Purchasing location needs a service token. Set `service_token` to the contents of "+
-			"the `.vpptoken` file from Apple Business Manager or Apple School Manager, and set "+
+			"the `.vpptoken` file from Apple School Manager or Apple Business, and set "+
 			"`service_token_wo_version`, for example to `1`.")
 }
