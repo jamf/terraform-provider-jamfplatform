@@ -3,7 +3,7 @@
 page_title: "jamfplatform_pro_automated_device_enrollment Resource - terraform-provider-jamfplatform"
 subcategory: ""
 description: |-
-  Manages a Jamf Pro Automated Device Enrollment (ADE) instance. ADE binds a Jamf Pro tenant to an Apple School Manager / Apple Business Manager MDM server using a .p7m server token downloaded from Apple. The provider performs the two-step upload-and-rename flow internally: it first uploads the decoded token bytes to allocate the instance, then sets the user-visible name and any optional site_id / supervision_identity_id associations. If the rename step fails the provider deletes the partially-created instance so Terraform's create either fully succeeds or leaves no resource behind. After every token write (initial create, and any update that bumps server_token_wo_version), the provider blocks until Jamf Pro reports the Apple ADE sync as SUCCESSFUL. Until that completes the device list is not known to Jamf Pro, and downstream resources such as jamfplatform_pro_computer_prestage_enrollment scope assignments will fail. Default create and update timeout is 5 minutes; override it with the timeouts block when Apple's round-trip is slower on a particular tenant.
+  Manages a Jamf Pro Automated Device Enrollment (ADE) instance. ADE binds a Jamf Pro tenant to an Apple School Manager / Apple Business MDM server using a .p7m server token downloaded from Apple. The provider performs the two-step upload-and-rename flow internally: it first uploads the decoded token bytes to allocate the instance, then sets the user-visible name and any optional site_id / supervision_identity_id associations. If the rename step fails the provider deletes the partially-created instance so Terraform's create either fully succeeds or leaves no resource behind. After every token write (initial create, and any update that bumps server_token_wo_version), the provider blocks until Jamf Pro reports the Apple ADE sync as SUCCESSFUL. Until that completes the device list is not known to Jamf Pro, and downstream resources such as jamfplatform_pro_computer_prestage_enrollment scope assignments will fail. Default create and update timeout is 5 minutes; override it with the timeouts block when Apple's round-trip is slower on a particular tenant.
   Required Jamf permissions
   Jamf lists this under Platform environment scope (preferred for new integrations) or Tenant scope. You choose an integration's scope when you create it in Jamf Account, and cannot change it afterwards. The provider names the scopes it accepts when you configure it, and for a few families that is wider than Jamf lists here. Grant the API integration the following permissions in Jamf Account — see Getting started with the Platform API https://developer.jamf.com/platform-api/reference/getting-started-with-platform-api. Category and Permission name the section and row of the permission picker; Actions are the boxes to tick within that row.
   | Category | Permission | Actions | API capability |
@@ -13,7 +13,7 @@ description: |-
 
 # jamfplatform_pro_automated_device_enrollment (Resource)
 
-Manages a Jamf Pro Automated Device Enrollment (ADE) instance. ADE binds a Jamf Pro tenant to an Apple School Manager / Apple Business Manager MDM server using a `.p7m` server token downloaded from Apple. The provider performs the two-step upload-and-rename flow internally: it first uploads the decoded token bytes to allocate the instance, then sets the user-visible `name` and any optional `site_id` / `supervision_identity_id` associations. If the rename step fails the provider deletes the partially-created instance so Terraform's create either fully succeeds or leaves no resource behind. After every token write (initial create, and any update that bumps `server_token_wo_version`), the provider blocks until Jamf Pro reports the Apple ADE sync as `SUCCESSFUL`. Until that completes the device list is not known to Jamf Pro, and downstream resources such as `jamfplatform_pro_computer_prestage_enrollment` scope assignments will fail. Default create and update timeout is 5 minutes; override it with the `timeouts` block when Apple's round-trip is slower on a particular tenant.
+Manages a Jamf Pro Automated Device Enrollment (ADE) instance. ADE binds a Jamf Pro tenant to an Apple School Manager / Apple Business MDM server using a `.p7m` server token downloaded from Apple. The provider performs the two-step upload-and-rename flow internally: it first uploads the decoded token bytes to allocate the instance, then sets the user-visible `name` and any optional `site_id` / `supervision_identity_id` associations. If the rename step fails the provider deletes the partially-created instance so Terraform's create either fully succeeds or leaves no resource behind. After every token write (initial create, and any update that bumps `server_token_wo_version`), the provider blocks until Jamf Pro reports the Apple ADE sync as `SUCCESSFUL`. Until that completes the device list is not known to Jamf Pro, and downstream resources such as `jamfplatform_pro_computer_prestage_enrollment` scope assignments will fail. Default create and update timeout is 5 minutes; override it with the `timeouts` block when Apple's round-trip is slower on a particular tenant.
 
 **Required Jamf permissions**
 
@@ -28,9 +28,10 @@ Jamf lists this under **Platform environment** scope (preferred for new integrat
 ```terraform
 # Manages a Jamf Pro Automated Device Enrollment (ADE) instance.
 #
-# `server_token` is `WriteOnly`. The base64-encoded contents of the `.p7m`
-# server token downloaded from Apple Business Manager / Apple School Manager
-# are sent to Jamf Pro on writes but never persisted in Terraform state.
+# `server_token` is `WriteOnly`. The contents of the `.p7m` server token
+# downloaded from Apple School Manager / Apple Business are sent to
+# Jamf Pro on writes but never persisted in Terraform state. `file()` reads the
+# file as downloaded; `filebase64()` is accepted too.
 # Creating the instance needs both `server_token` and `server_token_wo_version`.
 # Bump `server_token_wo_version` to rotate the stored token on the next apply,
 # or remove both to keep the token Jamf Pro already holds.
@@ -38,10 +39,10 @@ Jamf lists this under **Platform environment** scope (preferred for new integrat
 # The token is generated against a tenant-specific MDM public key. Pull the
 # tenant's key with the companion data source
 # `jamfplatform_pro_automated_device_enrollment_public_key`, upload it to
-# Apple Business / School Manager, then download the `.p7m` Apple generates.
+# Apple School Manager / Apple Business, then download the `.p7m` Apple generates.
 resource "jamfplatform_pro_automated_device_enrollment" "prod" {
   name                    = "ade-prod"
-  server_token            = filebase64("${path.module}/tokens/ade-prod.p7m")
+  server_token            = file("${path.module}/tokens/ade-prod.p7m")
   server_token_wo_version = 1
   token_file_name         = "ade-prod.p7m"
 
@@ -71,7 +72,7 @@ output "ade_prod_token_expiration" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `server_token` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Base64-encoded contents of the `.p7m` server token downloaded from Apple Business Manager or Apple School Manager for this MDM server, for example `filebase64("ade.p7m")`. Required to create the instance and to replace its token. Set it together with `server_token_wo_version`, and omit both to keep the stored token, including after an import. Terraform does not keep the token in state, and Jamf Pro never returns it.
+- `server_token` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) Contents of the `.p7m` server token downloaded from Apple School Manager or Apple Business for this MDM server, for example `file("ade.p7m")`. The base64 encoding of the file, `filebase64("ade.p7m")`, is also accepted. The token must have been downloaded for this tenant's public key. Required to create the instance and to replace its token. Set it together with `server_token_wo_version`, and omit both to keep the stored token, including after an import. Terraform does not keep the token in state, and Jamf Pro never returns it.
 - `server_token_wo_version` (Number) Rotation trigger for `server_token`. Set it with the token, for example to `1`, and change it to upload a new token. Each upload starts a fresh Apple sync, and the apply waits until Jamf Pro reports the sync as `SUCCESSFUL` (subject to `timeouts`, default 5 minutes). Omit both to keep the stored token.
 - `site_id` (String) Optional Jamf Pro site ID to associate with this ADE instance. Jamf Pro reports the sentinel `"-1"` when no site is set. The provider mirrors whatever Jamf Pro reports into state and applies no default. Omit to leave the current value untouched; set `-1` to clear it.
 - `supervision_identity_id` (String) Optional Jamf Pro supervision identity ID to associate with this ADE instance. Jamf Pro reports the sentinel `"-1"` when no supervision identity is set; the provider mirrors whatever Jamf Pro reports into state and does not apply a default. Omit to leave the current value untouched; set `-1` to clear it.

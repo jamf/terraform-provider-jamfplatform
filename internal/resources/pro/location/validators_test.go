@@ -18,7 +18,7 @@ import (
 )
 
 var (
-	tokenSet       = tftypes.NewValue(tftypes.String, "dG9rZW4=")
+	tokenSet       = tftypes.NewValue(tftypes.String, vppFixture(`{"expDate":"2099-01-01T00:00:00+0000","token":"synthetic-secret-value","orgName":"Example Org"}`))
 	tokenNull      = tftypes.NewValue(tftypes.String, nil)
 	tokenUnknown   = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
 	versionSet     = tftypes.NewValue(tftypes.Number, 2)
