@@ -182,6 +182,17 @@ func flattenPurchasingInformation(pur *pro.PrestagePurchasingInformationV2) *Pur
 	}
 }
 
+// flattenPrefillType reads the legacy UNKNOWN value as CUSTOM. Some PreStages
+// report it, the Jamf Pro admin UI shows it as "Custom details" and offers no
+// such choice, and Jamf Pro stores an omitted prefillType as CUSTOM (probed
+// 2026-12-22). The next update therefore writes CUSTOM.
+func flattenPrefillType(wire string) types.String {
+	if wire == "UNKNOWN" {
+		return types.StringValue("CUSTOM")
+	}
+	return types.StringValue(wire)
+}
+
 func flattenAccountSettings(got *pro.AccountSettingsResponse, prior *AccountSettingsModel) *AccountSettingsModel {
 	if got == nil {
 		return nil
@@ -209,7 +220,7 @@ func flattenAccountSettings(got *pro.AccountSettingsResponse, prior *AccountSett
 		LocalUserManaged:                               prestagealias.CarryBool(priorModel.LocalUserManaged, got.LocalUserManaged, false),
 		UserAccountType:                                types.StringValue(got.UserAccountType),
 		PrefillPrimaryAccountInfoFeatureEnabled:        types.BoolValue(got.PrefillPrimaryAccountInfoFeatureEnabled),
-		PrefillType:                                    types.StringValue(got.PrefillType),
+		PrefillType:                                    flattenPrefillType(got.PrefillType),
 		PrefillAccountFullName:                         types.StringValue(got.PrefillAccountFullName),
 		PrefillAccountUserName:                         types.StringValue(got.PrefillAccountUserName),
 		LockPrimaryAccountInformation:                  types.BoolValue(got.PreventPrefillInfoFromModification),
