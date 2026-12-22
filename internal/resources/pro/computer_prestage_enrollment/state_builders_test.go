@@ -307,3 +307,16 @@ func TestEqualStringSetsUnordered(t *testing.T) {
 		t.Errorf("different lengths should differ")
 	}
 }
+
+func TestFlattenAccountSettings_PrefillType(t *testing.T) {
+	for wire, want := range map[string]string{
+		"UNKNOWN":      "CUSTOM",
+		"CUSTOM":       "CUSTOM",
+		"DEVICE_OWNER": "DEVICE_OWNER",
+	} {
+		got := flattenAccountSettings(&pro.AccountSettingsResponse{PrefillType: wire}, nil)
+		if got.PrefillType.ValueString() != want {
+			t.Errorf("prefillType %q read as %q, want %q", wire, got.PrefillType.ValueString(), want)
+		}
+	}
+}

@@ -7,6 +7,7 @@ package computer_prestage_enrollment_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -323,6 +324,76 @@ func TestAccResource_ProComputerPrestageEnrollment_InactiveCustomPrefill(t *test
     user_account_type                            = "SKIP"`),
 				Check: resource.TestCheckResourceAttr(resourceName, "account_settings.user_account_type", "SKIP"),
 			},
+		},
+	})
+}
+
+// seedUnknownPrefillType puts the named PreStage into the legacy state where
+// Jamf Pro reports prefillType as UNKNOWN. The PUT can answer 500 after
+// committing, so the read-back decides.
+func seedUnknownPrefillType(t *testing.T, name string) {
+	t.Helper()
+	ctx := context.Background()
+	c := pro.New(testhelpers.NewAcceptanceClient(t))
+	id, err := c.ResolveComputerPrestageV3IDByName(ctx, name)
+	if err != nil {
+		t.Fatalf("resolve %s: %v", name, err)
+	}
+	got, err := c.GetComputerPrestageV3(ctx, id)
+	if err != nil {
+		t.Fatalf("read %s: %v", name, err)
+	}
+	body, err := json.Marshal(got)
+	if err != nil {
+		t.Fatalf("marshal %s: %v", name, err)
+	}
+	var put pro.PutComputerPrestageV3
+	if err := json.Unmarshal(body, &put); err != nil {
+		t.Fatalf("unmarshal %s: %v", name, err)
+	}
+	kind := "UNKNOWN"
+	put.AccountSettings.PrefillType = &kind
+	_, putErr := c.UpdateComputerPrestageV3(ctx, id, &put)
+	after, err := c.GetComputerPrestageV3(ctx, id)
+	if err != nil {
+		t.Fatalf("read back %s: %v", name, err)
+	}
+	if after.AccountSettings.PrefillType != kind {
+		t.Fatalf("seed prefillType %s on %s: got %q (PUT error: %v)", kind, name, after.AccountSettings.PrefillType, putErr)
+	}
+}
+
+// TestAccResource_ProComputerPrestageEnrollment_LegacyUnknownPrefill proves a
+// PreStage reporting UNKNOWN plans clean, imports and updates as CUSTOM.
+func TestAccResource_ProComputerPrestageEnrollment_LegacyUnknownPrefill(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	fixture := adeFixtureBlock(requireSharedADE(t))
+	suffix := testhelpers.RunSuffix()
+	accCleanupOrphans(t, suffix)
+	name := "tf-acc-prefill-legacy-" + suffix
+	config := func(name string) string {
+		return fixture + testAccComputerPrestagePrefillCustomConfig(name, `
+    prefill_primary_account_info_feature_enabled = false`)
+	}
+	ignore := append([]string{"skip_setup_items"}, importStateVerifyIgnore...)
+	check := resource.TestCheckResourceAttr(resourceName, "account_settings.prefill_type", "CUSTOM")
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		Steps: []resource.TestStep{
+			{Config: config(name), Check: check},
+			{
+				PreConfig: func() { seedUnknownPrefillType(t, name) },
+				Config:    config(name),
+				PlanOnly:  true,
+			},
+			{
+				ResourceName:            resourceName,
+				ImportState:             true,
+				ImportStateVerify:       true,
+				ImportStateVerifyIgnore: ignore,
+			},
+			{Config: config(name + "-renamed"), Check: check},
 		},
 	})
 }
