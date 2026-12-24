@@ -49,7 +49,7 @@ output "governable_tools" {
 
 ### Read-Only
 
-- `tools` (Attributes List) The AI tools the platform can govern. (see [below for nested schema](#nestedatt--tools))
+- `tools` (Attributes List) The AI tools the platform can govern, ordered by `id`. (see [below for nested schema](#nestedatt--tools))
 
 <a id="nestedatt--timeouts"></a>
 ### Nested Schema for `timeouts`
