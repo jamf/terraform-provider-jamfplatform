@@ -419,6 +419,121 @@ func TestAccResource_DeviceGroup_ImportStateSmartWithDescription(t *testing.T) {
 	})
 }
 
+// deviceGroupParenthesesConfig is a smart group whose two criteria are grouped
+// with explicit parentheses, plus a data source read of it. The flags are what
+// an import and a data source read used to drop, because the read reconciled
+// them against a prior state that does not exist on either path.
+func deviceGroupParenthesesConfig(name string) string {
+	return fmt.Sprintf(`
+		resource "jamfplatform_device_group" "grouped" {
+			name        = %q
+			group_type  = "smart"
+			device_type = "computer"
+			criteria = [
+				{
+					order                   = 0
+					criteria                = "Serial Number"
+					operator                = "is"
+					value                   = "C02IMPORT0001"
+					has_opening_parenthesis = true
+					has_closing_parenthesis = false
+				},
+				{
+					order                   = 1
+					criteria                = "Serial Number"
+					operator                = "is"
+					value                   = "C02IMPORT0002"
+					and_or                  = "or"
+					has_opening_parenthesis = false
+					has_closing_parenthesis = true
+				}
+			]
+		}
+
+		data "jamfplatform_device_group" "grouped" {
+			id = jamfplatform_device_group.grouped.id
+		}
+	`, name)
+}
+
+// TestAccResource_DeviceGroup_ImportStateSmartWithParentheses imports a group
+// whose criteria carry `true` parenthesis flags and verifies them against the
+// created state, and checks the data source reports them too. The import is not
+// persisted: the resource is still in state, so a persisted import would be
+// refused as already managed. TestAccResource_DeviceGroup_PersistedImportKeepsParentheses
+// covers the plan after a persisted import.
+func TestAccResource_DeviceGroup_ImportStateSmartWithParentheses(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	const addr = "jamfplatform_device_group.grouped"
+	const ds = "data.jamfplatform_device_group.grouped"
+	config := deviceGroupParenthesesConfig("tf-acc-import-parens-" + testhelpers.RunSuffix())
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDeviceGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{
+				Config: config,
+				Check: resource.ComposeAggregateTestCheckFunc(
+					resource.TestCheckResourceAttr(addr, "criteria.0.has_opening_parenthesis", "true"),
+					resource.TestCheckResourceAttr(addr, "criteria.1.has_closing_parenthesis", "true"),
+					resource.TestCheckResourceAttr(ds, "criteria.0.has_opening_parenthesis", "true"),
+					resource.TestCheckResourceAttr(ds, "criteria.0.has_closing_parenthesis", "false"),
+					resource.TestCheckResourceAttr(ds, "criteria.1.has_opening_parenthesis", "false"),
+					resource.TestCheckResourceAttr(ds, "criteria.1.has_closing_parenthesis", "true"),
+				),
+			},
+			{ResourceName: addr, ImportState: true, ImportStateVerify: true},
+			{Config: config, PlanOnly: true},
+		},
+	})
+}
+
+// TestAccResource_DeviceGroup_PersistedImportKeepsParentheses is the operator's
+// path: a group already in Jamf is imported into a configuration that declares
+// its parentheses, and the next plan must be empty. Step 2 forgets the group
+// without destroying it so step 3 can persist a real import of it.
+func TestAccResource_DeviceGroup_PersistedImportKeepsParentheses(t *testing.T) {
+	testhelpers.AccPreCheck(t)
+	const addr = "jamfplatform_device_group.grouped"
+	config := deviceGroupParenthesesConfig("tf-acc-import-parens-persist-" + testhelpers.RunSuffix())
+
+	var groupID string
+	captureID := resource.TestCheckResourceAttrWith(addr, "id", func(v string) error {
+		groupID = v
+		return nil
+	})
+
+	resource.Test(t, resource.TestCase{
+		ProtoV6ProviderFactories: testhelpers.AccTestProtoV6ProviderFactories,
+		CheckDestroy:             testAccCheckDeviceGroupDestroy(t),
+		Steps: []resource.TestStep{
+			{Config: config, Check: captureID},
+			{
+				Config: `
+					removed {
+						from = jamfplatform_device_group.grouped
+						lifecycle {
+							destroy = false
+						}
+					}
+				`,
+			},
+			{
+				Config:             config,
+				ResourceName:       addr,
+				ImportState:        true,
+				ImportStateIdFunc:  func(*terraform.State) (string, error) { return groupID, nil },
+				ImportStatePersist: true,
+			},
+			{
+				Config:   config,
+				PlanOnly: true,
+			},
+		},
+	})
+}
+
 func TestAccDataSource_DeviceGroup(t *testing.T) {
 	testhelpers.AccPreCheck(t)
 	testhelpers.SkipUnlessProGroupsReadable(t)
