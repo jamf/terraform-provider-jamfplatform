@@ -4,7 +4,9 @@
 package tool
 
 import (
+	"cmp"
 	"context"
+	"slices"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-timeouts/datasource/timeouts"
@@ -46,7 +48,7 @@ func (d *ToolsDataSource) Schema(ctx context.Context, _ datasource.SchemaRequest
 		Attributes: map[string]schema.Attribute{
 			"timeouts": timeouts.Attributes(ctx),
 			"tools": schema.ListNestedAttribute{
-				MarkdownDescription: "The AI tools the platform can govern.",
+				MarkdownDescription: "The AI tools the platform can govern, ordered by `id`.",
 				Computed:            true,
 				NestedObject: schema.NestedAttributeObject{
 					Attributes: map[string]schema.Attribute{
@@ -122,6 +124,8 @@ func (d *ToolsDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 		return
 	}
 
+	sortToolsByID(response.Results)
+
 	model := toolsDataSourceModel{Tools: make([]toolSummaryItem, 0, len(response.Results)), Timeouts: config.Timeouts}
 	for _, summary := range response.Results {
 		versions, diags := types.ListValueFrom(ctx, types.StringType, summary.SchemaVersions)
@@ -138,4 +142,13 @@ func (d *ToolsDataSource) Read(ctx context.Context, req datasource.ReadRequest, 
 	}
 
 	resp.Diagnostics.Append(resp.State.Set(ctx, &model)...)
+}
+
+// sortToolsByID orders the catalogue by tool identifier. The service returns the same tools in an
+// order that varies between requests, which would otherwise surface as a change to `tools` on a plan
+// where nothing changed.
+func sortToolsByID(tools []aigovernance.ToolSummary) {
+	slices.SortFunc(tools, func(a, b aigovernance.ToolSummary) int {
+		return cmp.Compare(a.ID, b.ID)
+	})
 }

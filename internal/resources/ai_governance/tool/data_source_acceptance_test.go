@@ -6,6 +6,8 @@
 package tool_test
 
 import (
+	"encoding/json"
+	"fmt"
 	"regexp"
 	"testing"
 
@@ -55,12 +57,21 @@ func TestAccDataSource_AIGovernanceTools(t *testing.T) {
 }
 
 // checkSchemaLooksLikeJSONSchema asserts the served document is a JSON Schema rather than, say, an
-// error body rendered as a string.
+// error body rendered as a string. It looks for a top-level keyword that constrains the settings, not
+// for `$schema` or `type`: both are optional, and a vendor schema that omits them is still valid.
 func checkSchemaLooksLikeJSONSchema(name string) resource.TestCheckFunc {
-	return resource.ComposeAggregateTestCheckFunc(
-		resource.TestMatchResourceAttr(name, "settings_schema_json", regexp.MustCompile(`"\$schema"`)),
-		resource.TestMatchResourceAttr(name, "settings_schema_json", regexp.MustCompile(`"type"\s*:\s*"object"`)),
-	)
+	return resource.TestCheckResourceAttrWith(name, "settings_schema_json", func(value string) error {
+		var document map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(value), &document); err != nil {
+			return fmt.Errorf("settings schema is not a JSON object: %w", err)
+		}
+		for _, keyword := range []string{"properties", "$ref", "allOf", "anyOf", "oneOf"} {
+			if _, ok := document[keyword]; ok {
+				return nil
+			}
+		}
+		return fmt.Errorf("settings schema declares no top-level properties, $ref, allOf, anyOf or oneOf")
+	})
 }
 
 // TestAccDataSource_AIGovernanceTool_UnknownSchemaVersion covers the version check: a version the
