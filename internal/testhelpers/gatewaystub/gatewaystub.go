@@ -46,6 +46,13 @@ type Reply struct {
 // about. A classification does not depend on how many attempts preceded it.
 func ErrorFrom(t *testing.T, reply Reply) error {
 	t.Helper()
+	return ErrorFromMethod(t, http.MethodGet, reply)
+}
+
+// ErrorFromMethod is ErrorFrom for a request sent with method, for a test whose
+// subject depends on whether the failed request was a read or a write.
+func ErrorFromMethod(t *testing.T, method string, reply Reply) error {
+	t.Helper()
 
 	const path = "/pro/v1/buildings/1"
 
@@ -75,7 +82,7 @@ func ErrorFrom(t *testing.T, reply Reply) error {
 		jamfplatform.WithTenantID("00000000-0000-0000-0000-000000000000"))
 
 	var out map[string]any
-	err := client.Transport().Do(context.Background(), http.MethodGet, path, nil, &out)
+	err := client.Transport().Do(context.Background(), method, path, nil, &out)
 	if err == nil {
 		t.Fatal("stub returned no error, so there is nothing to classify")
 	}

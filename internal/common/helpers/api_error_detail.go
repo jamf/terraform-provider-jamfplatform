@@ -56,13 +56,26 @@ const edgeBlockSteps = "1. Ask your network team whether anything intercepts out
 	"2. Provide the address above, the status and the request id to Jamf Support."
 
 // gatewayFailureGuidance covers a 5xx page, which needs the opposite remedy to a
-// block: the SDK has already retried it, so the answer is to run again rather
-// than to go hunting for an allowlist. The split is the one the SDK's godoc asks
-// consumers to make.
-const gatewayFailureGuidance = "The gateway answered with an error page. The request never reached the Jamf API " +
-	"and nothing changed.\n\n" +
-	"The provider retried and got the same page, so the fault is on the Jamf side. Re-run the command in " +
-	"a few minutes."
+// block: the fault is transient and nobody's allowlist needs changing. The split
+// is the one the SDK's godoc asks consumers to make.
+//
+// It must not claim the request never arrived. A 504 is the gateway giving up on
+// an answer, not on delivery, and a 502 can follow a request the service already
+// acted on: the Platform device group API has been seen to create the group and
+// answer 504 (see isAmbiguousCreateFailure in the device_group package). Nor may
+// it claim a retry, because the SDK does not re-send a POST or PATCH on either.
+const gatewayFailureGuidance = "The gateway answered with an error page instead of a response from the Jamf API. " +
+	"The fault is on the Jamf side."
+
+// gatewayFailureReadStep is the action after a failed read, which changed
+// nothing whether or not it arrived.
+const gatewayFailureReadStep = "Re-run the command in a few minutes."
+
+// gatewayFailureWriteStep is the action after a failed write, whose outcome is
+// unknown. Re-running first could create a duplicate or collide with the object
+// the failed request made.
+const gatewayFailureWriteStep = "The request may still have reached the Jamf API and been applied. Check the object " +
+	"in Jamf before you re-run the command."
 
 // APIErrorDetail renders err as the detail of a Terraform diagnostic, appending
 // what to do about it when the response came from something other than Jamf.
@@ -96,7 +109,11 @@ func APIErrorDetail(err error) string {
 	}
 
 	if apiErr := jamfplatform.AsAPIError(err); apiErr != nil && apiErr.StatusCode >= http.StatusInternalServerError {
-		return err.Error() + "\n\n" + gatewayFailureGuidance
+		step := gatewayFailureWriteStep
+		if apiErr.Method == http.MethodGet || apiErr.Method == http.MethodHead {
+			step = gatewayFailureReadStep
+		}
+		return err.Error() + "\n\n" + gatewayFailureGuidance + "\n\n" + step
 	}
 
 	address := edgeBlockUnknownAddress

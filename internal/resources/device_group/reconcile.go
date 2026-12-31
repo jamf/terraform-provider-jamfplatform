@@ -295,8 +295,9 @@ func sleepCtx(ctx context.Context, d time.Duration) bool {
 // adoptedCreateWarning is the warning shown when a failed create is adopted.
 //
 // It renders the failure with Error(), not helpers.APIErrorDetail, on purpose:
-// that helper's advice for a gateway page says the request never reached Jamf
-// and nothing changed, which is the one thing this warning exists to contradict.
+// that helper's advice for a failed gateway write is to go and check whether it
+// was applied, and for a block page that nothing changed. This warning has
+// already established that the group exists.
 func adoptedCreateWarning(id string, extras []string, createErr error) (summary, detail string) {
 	summary = "Adopted a device group whose create reported a failure"
 	detail = fmt.Sprintf("The create failed with: %s\n\nThe group exists, matches this configuration, and Terraform now manages it as %s. "+

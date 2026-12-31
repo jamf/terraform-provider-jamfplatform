@@ -5,6 +5,7 @@ package helpers
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -76,8 +77,7 @@ func TestAPIErrorDetail_OnlyEdgePagesGainGuidance(t *testing.T) {
 
 // TestAPIErrorDetail_SplitsBlockFromGatewayFailure pins the split the SDK's own
 // godoc asks consumers to make. The two need opposite remedies: a block is
-// standing and needs an allowlist change, a gateway error is transient and the
-// SDK has already retried it, so telling an operator to chase their egress IP
+// standing and needs an allowlist change, a gateway error is transient, so telling an operator to chase their egress IP
 // over a 504 costs a day and finds nothing.
 func TestAPIErrorDetail_SplitsBlockFromGatewayFailure(t *testing.T) {
 
@@ -125,10 +125,46 @@ func TestAPIErrorDetail_SplitsBlockFromGatewayFailure(t *testing.T) {
 			t.Errorf("a gateway failure does not say to run it again:\n%s", detail)
 		}
 		if strings.Contains(detail, "203.0.113.10") || strings.Contains(detail, EgressIPLookupURL) {
-			t.Errorf("a gateway failure sends the operator after an egress IP, which the SDK has "+
-				"already retried past and which is not the cause:\n%s", detail)
+			t.Errorf("a gateway failure sends the operator after an egress IP, which is "+
+				"not the cause:\n%s", detail)
 		}
 	})
+}
+
+// TestAPIErrorDetail_GatewayFailureDoesNotClaimTheOutcome pins what a 5xx page
+// may say. The gateway answering 504 says it stopped waiting, not that the
+// request was never delivered, so a write that failed this way may have been
+// applied: telling the operator nothing changed sends them straight into a
+// duplicate or a name collision. A read has no outcome to check.
+func TestAPIErrorDetail_GatewayFailureDoesNotClaimTheOutcome(t *testing.T) {
+	stubEgressIP(t, "203.0.113.10")
+
+	const checkFirst = "Check the object in Jamf before you re-run"
+
+	for _, status := range []int{http.StatusBadGateway, http.StatusGatewayTimeout} {
+		for method, isWrite := range map[string]bool{
+			http.MethodGet:    false,
+			http.MethodPost:   true,
+			http.MethodPut:    true,
+			http.MethodPatch:  true,
+			http.MethodDelete: true,
+		} {
+			t.Run(fmt.Sprintf("%s %d", method, status), func(t *testing.T) {
+				detail := APIErrorDetail(gatewaystub.ErrorFromMethod(t, method, gatewaystub.Reply{
+					Status: status, ContentType: "text/html", Body: gatewaystub.CloudFrontPage(gatewaystub.CloudFrontGatewayTimeout),
+				}))
+
+				for _, claim := range []string{"never reached", "nothing changed", "retried"} {
+					if strings.Contains(detail, claim) {
+						t.Errorf("detail claims %q, which a gateway page does not establish:\n%s", claim, detail)
+					}
+				}
+				if got := strings.Contains(detail, checkFirst); got != isWrite {
+					t.Errorf("advice to check the object first = %t, want %t:\n%s", got, isWrite, detail)
+				}
+			})
+		}
+	}
 }
 
 // TestAPIErrorDetail_KeepsTheOriginalMessage pins that guidance is appended
