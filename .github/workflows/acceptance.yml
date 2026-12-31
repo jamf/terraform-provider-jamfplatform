@@ -384,44 +384,28 @@ jobs:
           # layer, and this mapping is where the two schemes meet. Without this
           # comment a reader will "fix" it in one direction or the other.
           #
-          # The credential set is chosen per lane by DYNAMIC secret indexing
-          # rather than an `&&`/`||` chain on matrix.credentials. That is not a
-          # style preference: in a chain like
-          #   matrix.x == 'A' && secrets.A_URL || secrets.B_URL
-          # an UNSET secrets.A_URL is falsy, so lane A silently falls through to
-          # product B's credentials and runs its whole suite against the wrong
-          # estate — while every var is populated, so the require gate sees
-          # nothing wrong. Indexing yields the empty string instead, and
-          # JAMFPLATFORM_ACC_REQUIRE then fails the lane by name.
-          # ---------------------------------------------------------------
-          JAMFPLATFORM_BASE_URL: ${{ secrets[format('{0}_BASE_URL', matrix.secret_prefix)] }}
-          JAMFPLATFORM_CLIENT_ID: ${{ secrets[format('{0}_CLIENT_ID', matrix.secret_prefix)] }}
-          JAMFPLATFORM_CLIENT_SECRET: ${{ secrets[format('{0}_CLIENT_SECRET', matrix.secret_prefix)] }}
-
-          # The scope header. Exactly one of these may carry a value, and the
-          # organization lane must carry NEITHER — an organization-scoped
-          # integration sends no scope header, and AccPreCheckAccount skips (or,
-          # under its require token, fails) the moment it sees one set, while
-          # AccPreCheck skips unless one IS set. Those two cannot hold in one env
-          # block, which is exactly what the deleted `organization_scope`
-          # workflow input was working around; the lane matrix expresses it
-          # instead.
+          # Every secret is named STATICALLY, never indexed as
+          # secrets[format(...)]: a computed name cannot be resolved before the
+          # job starts, so GitHub hands the runner every repository and
+          # organization secret.
           #
-          # These two are the ONE place dynamic indexing cannot be used, and the
-          # reason is worth stating because the symmetry is inviting: both the
-          # environment and the tenant credential set store their scope value
-          # under `<prefix>_ID`, so `secrets[format('{0}_ID', …)]` would resolve
-          # BOTH lines to the same value in either lane. The provider refuses a
-          # request carrying two scopes (Conflicting API Integration Scope) and so
-          # does the suite's own client, so the pro lane would fail every test for
-          # a configuration reason.
+          # Each term is guarded by its own matrix.credentials condition and the
+          # chain ends in ''. An UNSET secret therefore yields the empty string,
+          # which JAMFPLATFORM_ACC_REQUIRE fails by name. Never leave a term
+          # unguarded: in `x == 'A' && secrets.A_URL || secrets.B_URL` an unset
+          # A_URL is falsy, so lane A runs its suite against B's estate with
+          # every variable populated and the require gate seeing nothing wrong.
           #
-          # A conditional keyed on matrix.credentials is correct here precisely
-          # because its fall-through is the EMPTY STRING rather than another
-          # product's secret: an unset secret yields "", which is what unset
-          # should mean, and JAMFPLATFORM_ACC_REQUIRE then fails the lane by name.
-          # That is the opposite of the hazard described above, where the
-          # fall-through was a different credential.
+          # An organization-scoped integration sends no scope header, so the
+          # account lane must resolve NEITHER of the two scope variables:
+          # AccPreCheckAccount refuses either one set, while AccPreCheck needs
+          # one. The provider also refuses a request carrying both.
+          #
+          # integration-tests.yml derives these five expressions from
+          # credential_sets and compares them exactly.
+          JAMFPLATFORM_BASE_URL: ${{ (matrix.credentials == 'ENVIRONMENT' && secrets.JAMFPLATFORM_ACC_ENVIRONMENT_BASE_URL) || (matrix.credentials == 'PRO_TENANT' && secrets.JAMFPLATFORM_ACC_PRO_TENANT_BASE_URL) || (matrix.credentials == 'ORGANIZATION' && secrets.JAMFPLATFORM_ACC_ORGANIZATION_BASE_URL) || '' }}
+          JAMFPLATFORM_CLIENT_ID: ${{ (matrix.credentials == 'ENVIRONMENT' && secrets.JAMFPLATFORM_ACC_ENVIRONMENT_CLIENT_ID) || (matrix.credentials == 'PRO_TENANT' && secrets.JAMFPLATFORM_ACC_PRO_TENANT_CLIENT_ID) || (matrix.credentials == 'ORGANIZATION' && secrets.JAMFPLATFORM_ACC_ORGANIZATION_CLIENT_ID) || '' }}
+          JAMFPLATFORM_CLIENT_SECRET: ${{ (matrix.credentials == 'ENVIRONMENT' && secrets.JAMFPLATFORM_ACC_ENVIRONMENT_CLIENT_SECRET) || (matrix.credentials == 'PRO_TENANT' && secrets.JAMFPLATFORM_ACC_PRO_TENANT_CLIENT_SECRET) || (matrix.credentials == 'ORGANIZATION' && secrets.JAMFPLATFORM_ACC_ORGANIZATION_CLIENT_SECRET) || '' }}
           JAMFPLATFORM_ENVIRONMENT_ID: ${{ (matrix.credentials == 'ENVIRONMENT' && secrets.JAMFPLATFORM_ACC_ENVIRONMENT_ID) || '' }}
           JAMFPLATFORM_TENANT_ID: ${{ (matrix.credentials == 'PRO_TENANT' && secrets.JAMFPLATFORM_ACC_PRO_TENANT_ID) || '' }}
 
@@ -690,9 +674,9 @@ jobs:
         if: ${{ !cancelled() && steps.guard.outputs.superseded != 'true' && matrix.lane == 'pro' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         env:
           CANARY_DEP_TOKEN: ${{ secrets.JAMFPLATFORM_ACC_PRO_DEP_TOKEN }}
-          CANARY_BASE_URL: ${{ secrets[format('{0}_BASE_URL', matrix.secret_prefix)] }}
-          CANARY_CLIENT_ID: ${{ secrets[format('{0}_CLIENT_ID', matrix.secret_prefix)] }}
-          CANARY_CLIENT_SECRET: ${{ secrets[format('{0}_CLIENT_SECRET', matrix.secret_prefix)] }}
+          CANARY_BASE_URL: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_BASE_URL }}
+          CANARY_CLIENT_ID: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_CLIENT_ID }}
+          CANARY_CLIENT_SECRET: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_CLIENT_SECRET }}
           CANARY_ENVIRONMENT_ID: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_ID }}
         run: |
           set -euo pipefail
@@ -713,9 +697,9 @@ jobs:
         if: ${{ !cancelled() && steps.guard.outputs.superseded != 'true' && matrix.lane == 'pro' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         env:
           GH_TOKEN: ${{ github.token }}
-          JAMFPLATFORM_BASE_URL: ${{ secrets[format('{0}_BASE_URL', matrix.secret_prefix)] }}
-          JAMFPLATFORM_CLIENT_ID: ${{ secrets[format('{0}_CLIENT_ID', matrix.secret_prefix)] }}
-          JAMFPLATFORM_CLIENT_SECRET: ${{ secrets[format('{0}_CLIENT_SECRET', matrix.secret_prefix)] }}
+          JAMFPLATFORM_BASE_URL: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_BASE_URL }}
+          JAMFPLATFORM_CLIENT_ID: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_CLIENT_ID }}
+          JAMFPLATFORM_CLIENT_SECRET: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_CLIENT_SECRET }}
           JAMFPLATFORM_ENVIRONMENT_ID: ${{ secrets.JAMFPLATFORM_ACC_ENVIRONMENT_ID }}
           JAMFPLATFORM_ACC_PRO_DEP_TOKEN: ${{ secrets.JAMFPLATFORM_ACC_PRO_DEP_TOKEN }}
           JAMFPLATFORM_ACC_PRO_DEP_SERVER_UUID: ${{ secrets.JAMFPLATFORM_ACC_PRO_DEP_SERVER_UUID }}

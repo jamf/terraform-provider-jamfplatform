@@ -241,10 +241,9 @@ func TestDefaultLaneDeclaresNoPrefixes(t *testing.T) {
 	}
 }
 
-// The workflow selects a lane's credentials by dynamic secret indexing —
-// secrets[format('{0}_BASE_URL', matrix.secret_prefix)] — so every emitted entry
-// must carry the resolved prefix.
-func TestSecretPrefixIsResolvedOntoEveryEntry(t *testing.T) {
+// The workflow picks a lane's secrets by comparing matrix.credentials with a
+// credential set name, so every emitted entry must carry its set.
+func TestCredentialSetIsNamedOnEveryEntry(t *testing.T) {
 	table := mustLoadReal(t)
 	entries, err := partition(table, module, imports(
 		"internal/resources/account/sso_domain",
@@ -255,16 +254,13 @@ func TestSecretPrefixIsResolvedOntoEveryEntry(t *testing.T) {
 		t.Fatalf("partition: %v", err)
 	}
 	want := map[string]string{
-		"account":    "JAMFPLATFORM_ACC_ORGANIZATION",
-		"pro-tenant": "JAMFPLATFORM_ACC_PRO_TENANT",
-		"pro":        "JAMFPLATFORM_ACC_ENVIRONMENT",
+		"account":    "ORGANIZATION",
+		"pro-tenant": "PRO_TENANT",
+		"pro":        "ENVIRONMENT",
 	}
 	for _, e := range entries {
-		if e.SecretPrefix == "" {
-			t.Errorf("lane %q emitted an empty secret_prefix: the workflow would index secrets['_BASE_URL'] and report a missing secret rather than a broken table", e.Lane)
-		}
-		if w, checked := want[e.Lane]; checked && e.SecretPrefix != w {
-			t.Errorf("lane %q: secret_prefix = %q, want %q", e.Lane, e.SecretPrefix, w)
+		if w, checked := want[e.Lane]; checked && e.Credentials != w {
+			t.Errorf("lane %q: credentials = %q, want %q", e.Lane, e.Credentials, w)
 		}
 	}
 }
