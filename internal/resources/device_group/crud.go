@@ -117,6 +117,7 @@ func (r *DeviceGroupResource) suppressEquivalentCriteria(ctx context.Context, re
 	if !changed {
 		return
 	}
+	carryParenthesesOfSameCriteria(suppressed, prior)
 	suppressedList, listDiags := deviceGroupCriteriaListValue(ctx, suppressed, plan.Criteria)
 	resp.Diagnostics.Append(listDiags...)
 	if resp.Diagnostics.HasError() {
@@ -165,6 +166,40 @@ func settleMemberCount(ctx context.Context, req resource.ModifyPlanRequest, resp
 	if candidate.Raw.Equal(req.State.Raw) {
 		resp.Plan = candidate
 	}
+}
+
+// carryParenthesesOfSameCriteria plans the stored parenthesis flags on every
+// criterion that a suppression pass has just made the same criterion as the one
+// at its index in prior state.
+//
+// The flags' plan modifier (sameCriterionStateForUnknown) runs before
+// ModifyPlan, so it compared the configured value, a group name, with the
+// stored one, the same group's id or encoding, saw two different criteria and
+// left an omitted flag Unknown. Once suppression restores the stored value the
+// criterion is the same one again, and the carry the modifier would have made
+// is made here. Without it the Unknown flags keep the plan from equalling
+// state, member_count is not restored, and a representation-only swap plans an
+// update on every run.
+func carryParenthesesOfSameCriteria(planned, prior []DeviceGroupCriteriaModel) {
+	for i := range planned {
+		if i >= len(prior) || !sameCriterion(planned[i], prior[i]) {
+			continue
+		}
+		if planned[i].HasOpeningParenthesis.IsUnknown() && !prior[i].HasOpeningParenthesis.IsNull() {
+			planned[i].HasOpeningParenthesis = prior[i].HasOpeningParenthesis
+		}
+		if planned[i].HasClosingParenthesis.IsUnknown() && !prior[i].HasClosingParenthesis.IsNull() {
+			planned[i].HasClosingParenthesis = prior[i].HasClosingParenthesis
+		}
+	}
+}
+
+// sameCriterion compares the fields in criterionIdentityAttributes.
+func sameCriterion(a, b DeviceGroupCriteriaModel) bool {
+	return a.Order.Equal(b.Order) &&
+		a.AttributeName.Equal(b.AttributeName) &&
+		a.Operator.Equal(b.Operator) &&
+		a.AttributeValue.Equal(b.AttributeValue)
 }
 
 // deviceGroupCriteriaEqual reports whether two criteria slices are identical

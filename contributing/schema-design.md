@@ -198,7 +198,7 @@ What to do:
 | Has a collapse mechanism | `planmodifiers.UseStateForUnknownInExistingBlockString` / `Bool` / `Int64` | |
 | Either | | `nullprior.AssertOptionalBlockLeavesPlanUnknown` |
 
-List and set elements use `UseNonNullStateForUnknown` in both cases.
+List and set elements use `UseNonNullStateForUnknown` in both cases, unless an insert or reorder can hand an element another element's value. The framework pairs list and set elements with prior state by index, so an element carrying a unique id uses `planmodifiers.UseKeyedStateForUnknown*`, and a positional list of id-less elements uses `planmodifiers.UseMatchingElementStateForUnknownBool` with the fields that identify an element. Reference: the smart-group criteria parenthesis flags in `internal/resources/device_group/`, matched on `order`, `criteria`, `operator` and `value`.
 
 - `AssertNoPlanCollapse` fails on any plan modifier on a configurable attribute that is not proven to act only on Unknown, and on any write to a `Plan` in the package or the module packages it imports.
 - `AssertOptionalBlockLeavesPlanUnknown` (`internal/testhelpers/nullprior`) fails on a singleton-block leaf that plans a known value from a null prior.

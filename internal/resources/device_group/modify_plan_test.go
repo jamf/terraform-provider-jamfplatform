@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -175,5 +176,129 @@ func TestModifyPlanUnknownCriteria(t *testing.T) {
 	}
 	if !resp.Plan.Raw.Equal(plan.Raw) {
 		t.Fatalf("an unknown criteria list must be planned unchanged:\n got: %s\nwant: %s", resp.Plan.Raw, plan.Raw)
+	}
+}
+
+// planParenthesis runs the parenthesis flag's plan modifier from the resource's
+// real schema at criteria[idx].<attr>, with the flag omitted from configuration
+// so the framework hands it over Unknown.
+func planParenthesis(t *testing.T, s schema.Schema, stateRaw, planRaw tftypes.Value, idx int, attrName string) types.Bool {
+	t.Helper()
+	ctx := context.Background()
+	criteriaAttr, ok := s.Attributes["criteria"].(schema.ListNestedAttribute)
+	if !ok {
+		t.Fatal("criteria is not a list-nested attribute")
+	}
+	flag, ok := criteriaAttr.NestedObject.Attributes[attrName].(schema.BoolAttribute)
+	if !ok || len(flag.PlanModifiers) != 1 {
+		t.Fatalf("%s: want one bool plan modifier", attrName)
+	}
+	p := path.Root("criteria").AtListIndex(idx).AtName(attrName)
+	st := tfsdk.State{Schema: s, Raw: stateRaw}
+	stateValue := types.BoolNull()
+	_ = st.GetAttribute(ctx, p, &stateValue)
+
+	resp := &planmodifier.BoolResponse{PlanValue: types.BoolUnknown()}
+	flag.PlanModifiers[0].PlanModifyBool(ctx, planmodifier.BoolRequest{
+		Path: p, Plan: tfsdk.Plan{Schema: s, Raw: planRaw}, State: st,
+		PlanValue: types.BoolUnknown(), ConfigValue: types.BoolNull(), StateValue: stateValue,
+	}, resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("diagnostics: %v", resp.Diagnostics)
+	}
+	return resp.PlanValue
+}
+
+func withCriteria(t *testing.T, m DeviceGroupResourceModel, crits ...DeviceGroupCriteriaModel) DeviceGroupResourceModel {
+	t.Helper()
+	elems := make([]attr.Value, len(crits))
+	for i, c := range crits {
+		elems[i] = criterionObject(t, c)
+	}
+	m.Criteria = types.ListValueMust(deviceGroupCriterionObjectType, elems)
+	return m
+}
+
+func serialCriterion(value string, opening, closing types.Bool) DeviceGroupCriteriaModel {
+	return DeviceGroupCriteriaModel{
+		Order:                 types.Int64Null(),
+		AttributeName:         types.StringValue("Serial Number"),
+		Operator:              types.StringValue("is"),
+		AttributeValue:        types.StringValue(value),
+		JoinType:              types.StringValue("and"),
+		HasOpeningParenthesis: opening,
+		HasClosingParenthesis: closing,
+	}
+}
+
+// TestParenthesisFlagsDoNotFollowAnIndex is the plan-level case for a
+// criterion prepended to a group: criteria is positional, so the criteria
+// that omit the flags must not inherit the flags of whichever criterion used
+// to sit at their index. Before the flags matched on the criterion, the shifted
+// criterion planned `true` and the update sent a parenthesis nobody configured.
+func TestParenthesisFlagsDoNotFollowAnIndex(t *testing.T) {
+	t.Parallel()
+	s := deviceGroupSchema(t)
+	f, tr, unk := types.BoolValue(false), types.BoolValue(true), types.BoolUnknown()
+	base := smartGroupModel(t, "x", types.Int64Value(1))
+
+	state := withCriteria(t, base, serialCriterion("A", f, f), serialCriterion("B", tr, f))
+	stateRaw := deviceGroupRaw(t, s, &state)
+
+	prepended := withCriteria(t, base, serialCriterion("N", unk, unk), serialCriterion("A", unk, unk), serialCriterion("B", tr, unk))
+	prependedRaw := deviceGroupRaw(t, s, &prepended)
+	for _, tc := range []struct {
+		idx  int
+		attr string
+	}{
+		{0, "has_opening_parenthesis"}, {0, "has_closing_parenthesis"},
+		{1, "has_opening_parenthesis"}, {1, "has_closing_parenthesis"},
+		{2, "has_closing_parenthesis"},
+	} {
+		if got := planParenthesis(t, s, stateRaw, prependedRaw, tc.idx, tc.attr); !got.IsUnknown() {
+			t.Errorf("prepend: criteria.%d.%s planned %v, want Unknown for the server to answer", tc.idx, tc.attr, got)
+		}
+	}
+
+	// The same criteria in the same place keep their stored flags, so a plan
+	// that changes something else does not show the flags as known after apply.
+	unchanged := withCriteria(t, base, serialCriterion("A", unk, unk), serialCriterion("B", unk, unk))
+	unchangedRaw := deviceGroupRaw(t, s, &unchanged)
+	if got := planParenthesis(t, s, stateRaw, unchangedRaw, 1, "has_opening_parenthesis"); !got.Equal(tr) {
+		t.Errorf("unchanged criterion: planned %v, want the stored true", got)
+	}
+	if got := planParenthesis(t, s, stateRaw, unchangedRaw, 0, "has_opening_parenthesis"); !got.Equal(f) {
+		t.Errorf("unchanged criterion: planned %v, want the stored false", got)
+	}
+}
+
+// TestModifyPlanSuppressionCarriesParentheses pins that a directory group
+// named in place of its stored encoding still plans as a no-op when the
+// parenthesis flags are omitted. The flags' plan modifier saw two different
+// values and left them Unknown; once the suppression restores the stored
+// value, the flags must be carried too or the plan never equals state.
+func TestModifyPlanSuppressionCarriesParentheses(t *testing.T) {
+	t.Parallel()
+	s := deviceGroupSchema(t)
+	stateModel := smartGroupModel(t, dsGroupBlob, types.Int64Value(3))
+
+	swap := smartGroupModel(t, "Admins", types.Int64Unknown())
+	models, diags := deviceGroupCriteriaModels(context.Background(), swap.Criteria)
+	if diags.HasError() {
+		t.Fatalf("criteria: %v", diags)
+	}
+	models[0].HasOpeningParenthesis = types.BoolUnknown()
+	models[0].HasClosingParenthesis = types.BoolUnknown()
+	swap.Criteria, diags = deviceGroupCriteriaListValue(context.Background(), models, swap.Criteria)
+	if diags.HasError() {
+		t.Fatalf("criteria: %v", diags)
+	}
+
+	resp := runDeviceGroupModifyPlan(t, s, deviceGroupRaw(t, s, &stateModel), deviceGroupRaw(t, s, &swap))
+	if len(resp.Diagnostics) > 0 {
+		t.Fatalf("unexpected diagnostics: %v", resp.Diagnostics)
+	}
+	if want := deviceGroupRaw(t, s, &stateModel); !resp.Plan.Raw.Equal(want) {
+		t.Fatalf("representation swap with omitted flags must plan the stored criteria:\n got: %s\nwant: %s", resp.Plan.Raw, want)
 	}
 }

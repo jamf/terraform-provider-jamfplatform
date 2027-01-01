@@ -39,6 +39,7 @@ var unknownOnlyModifiers = []any{
 	planmodifiers.UseStateForUnknownInExistingBlockInt64(),
 	planmodifiers.UseKeyedStateForUnknownString("id"),
 	planmodifiers.UseKeyedStateForUnknownBool("id"),
+	planmodifiers.UseMatchingElementStateForUnknownBool("id"),
 	planmodifiers.CreateOnlyDefaultString(""),
 	planmodifiers.CreateOnlyDefaultBool(false),
 	planmodifiers.CreateOnlyDefaultInt64(0),

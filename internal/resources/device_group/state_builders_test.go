@@ -261,6 +261,10 @@ func TestFlattenDeviceGroupCriteria(t *testing.T) {
 	}
 
 	c1 := result[1]
+	if !c0.HasOpeningParenthesis.Equal(types.BoolValue(true)) || !c0.HasClosingParenthesis.Equal(types.BoolValue(false)) ||
+		!c1.HasOpeningParenthesis.Equal(types.BoolValue(false)) || !c1.HasClosingParenthesis.Equal(types.BoolValue(true)) {
+		t.Errorf("initial read lost the criteria grouping: %+v", result)
+	}
 	if c1.Operator.ValueString() != "greater than" {
 		t.Errorf("expected Operator 'greater than', got %q", c1.Operator.ValueString())
 	}

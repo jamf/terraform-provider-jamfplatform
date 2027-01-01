@@ -46,8 +46,8 @@ func expandDeviceGroupCriteria(criteria []DeviceGroupCriteriaModel) []devicegrou
 			Operator:              operator,
 			AttributeValue:        attributeValue,
 			JoinType:              joinType,
-			HasOpeningParenthesis: c.HasOpeningParenthesis.ValueBoolPointer(),
-			HasClosingParenthesis: c.HasClosingParenthesis.ValueBoolPointer(),
+			HasOpeningParenthesis: helpers.OptionalBoolPointer(c.HasOpeningParenthesis),
+			HasClosingParenthesis: helpers.OptionalBoolPointer(c.HasClosingParenthesis),
 		}
 		if helpers.IsConfiguredValue(c.Order) {
 			crit.Order = int(c.Order.ValueInt64())

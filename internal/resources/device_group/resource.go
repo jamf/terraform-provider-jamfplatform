@@ -25,6 +25,7 @@ import (
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/pro"
 	"github.com/jamf/jamfplatform-go-sdk/jamfplatform/proclassic"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/criteria"
+	"github.com/jamf/terraform-provider-jamfplatform/internal/common/planmodifiers"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/common/validators"
 	"github.com/jamf/terraform-provider-jamfplatform/internal/providerdata"
 )
@@ -65,6 +66,20 @@ const (
 	defaultUpdateTimeout = 5 * time.Minute
 	defaultDeleteTimeout = 60 * time.Second
 )
+
+// criterionIdentityAttributes are the fields that say a planned criterion is
+// the same criterion as the one at its index in prior state. The parenthesis
+// flags carry across a plan only on that match: criteria is a positional list,
+// so inserting or reordering a criterion would otherwise hand an omitted flag
+// the value of whichever criterion used to sit at that index, and an update
+// would send a parenthesis nobody configured.
+var criterionIdentityAttributes = []string{"order", "criteria", "operator", "value"}
+
+// sameCriterionStateForUnknown is the plan modifier on both parenthesis flags.
+// See criterionIdentityAttributes.
+func sameCriterionStateForUnknown() planmodifier.Bool {
+	return planmodifiers.UseMatchingElementStateForUnknownBool(criterionIdentityAttributes...)
+}
 
 // NewDeviceGroupResource returns a new instance of DeviceGroupResource.
 func NewDeviceGroupResource() resource.Resource {
@@ -193,10 +208,14 @@ func (r *DeviceGroupResource) Schema(ctx context.Context, req resource.SchemaReq
 						"has_opening_parenthesis": schema.BoolAttribute{
 							MarkdownDescription: "Whether the criterion begins a parenthetical grouping.",
 							Optional:            true,
+							Computed:            true,
+							PlanModifiers:       []planmodifier.Bool{sameCriterionStateForUnknown()},
 						},
 						"has_closing_parenthesis": schema.BoolAttribute{
 							MarkdownDescription: "Whether the criterion ends a parenthetical grouping.",
 							Optional:            true,
+							Computed:            true,
+							PlanModifiers:       []planmodifier.Bool{sameCriterionStateForUnknown()},
 						},
 					},
 				},
