@@ -148,6 +148,7 @@ jobs:
           set -euo pipefail
           python3 - <<'PY'
           import json
+          import re
           import sys
 
           import yaml
@@ -245,13 +246,10 @@ jobs:
                   )
 
           # 4. Every var any active lane needs must be present on that step. The
-          #    assertion is on the env var KEY, not on the secret name inside it:
-          #    with dynamic secret indexing the VALUE is an expression
-          #    (secrets[format('{0}_BASE_URL', matrix.secret_prefix)]), so the
-          #    secret being read is only known at run time. `provides` is the
-          #    credential set's authentication vars; `declares` are the lane's
-          #    entitlement declarations, which are not credentials but skip
-          #    exactly as invisibly when absent.
+          #    assertion here is on the env var KEY; check 5 covers the value.
+          #    `provides` is the credential set's authentication vars;
+          #    `declares` are the lane's entitlement declarations, which are not
+          #    credentials but skip exactly as invisibly when absent.
           for lane in active:
               needed = list(sets[lane["credentials"]]["provides"]) + list(lane.get("declares") or [])
               missing = [v for v in needed if v not in env]
@@ -262,25 +260,39 @@ jobs:
                       f"{missing} on the step that runs `go test`, and they are not set there"
                   )
 
-          # 5. A dynamically indexed secret must index by the MATRIX prefix. A
-          #    literal one pins every lane to a single product's credentials —
-          #    which type-checks, lints and runs, and shows up only as the wrong
-          #    tenant answering 403. `secret_prefix` is the field name in the
-          #    lane table's credential_sets, so it is the matrix column too.
-          for key, value in env.items():
-              text = str(value)
-              if "secrets[format(" in text and "matrix.secret_prefix" not in text:
+          # 5. Each credential var must be exactly the expression the lane table
+          #    implies: one term per credential set providing it, guarded by that
+          #    set's name, ending in ''. A wrong prefix or an unguarded term
+          #    type-checks, lints and runs, and shows up only as the wrong tenant
+          #    answering 403. No secret may be indexed by a computed name, which
+          #    hands the runner every secret.
+          def expected(var):
+              scope_id = var.endswith(("_ENVIRONMENT_ID", "_TENANT_ID"))
+              field = "ID" if scope_id else var.removeprefix("JAMFPLATFORM_")
+              terms = [
+                  f"(matrix.credentials == '{name}' && secrets.{s['secret_prefix']}_{field})"
+                  for name, s in sets.items() if var in s["provides"]
+              ]
+              return "$" + "{{ " + " || ".join(terms + ["''"]) + " }}"
+
+          for var in sorted({v for s in sets.values() for v in s["provides"]}):
+              if str(env.get(var)) != expected(var):
                   sys.exit(
-                      f"acceptance credential check: {key} indexes secrets dynamically but does not "
-                      "use matrix.secret_prefix, so it is pinned to one lane's credentials: "
-                      f"{text}"
+                      f"acceptance credential check: {var} on the step that runs `go test` "
+                      f"must be\n  {expected(var)}\nbut is\n  {env.get(var)}"
+                  )
+          for name, job in jobs.items():
+              if re.search(r"secrets\s*\[|toJSON\(\s*secrets", json.dumps(job)):
+                  sys.exit(
+                      f"acceptance credential check: job {name!r} reads secrets by computed "
+                      "name, which hands the runner every secret"
                   )
 
           # 6. Nothing else in the job may carry them: a stray copy on another
           #    step is how the originals got orphaned in the first place. The one
           #    exception is the skip-key canary, which needs the estate credentials
-          #    to probe Jamf Pro itself. It is matched by id, must run exactly the
-          #    canary command, and must index its secrets by the matrix prefix.
+          #    to probe Jamf Pro itself. It is matched by id and must run exactly
+          #    the canary command.
           CANARY_STEP = "skip-key-canary"
           CANARY_RUN = "go run -tags skipkeycanary ./scripts/skipkeycanary"
           for i, step in enumerate(steps):
@@ -292,13 +304,6 @@ jobs:
                           f"acceptance credential check: step id {CANARY_STEP!r} may carry credentials "
                           f"only while it runs exactly `{CANARY_RUN}`"
                       )
-                  for key, value in ((step or {}).get("env") or {}).items():
-                      text = str(value)
-                      if "secrets[format(" in text and "matrix.secret_prefix" not in text:
-                          sys.exit(
-                              f"acceptance credential check: {key} on the canary step indexes secrets "
-                              f"dynamically but does not use matrix.secret_prefix: {text}"
-                          )
                   continue
               stray = sorted(k for k in ((step or {}).get("env") or {}) if k.startswith("JAMFPLATFORM_"))
               if stray:

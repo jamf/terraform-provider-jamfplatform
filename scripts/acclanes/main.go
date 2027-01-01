@@ -132,20 +132,16 @@ type laneTable struct {
 // job log is readable. Declares is space-separated rather than a list because a
 // matrix value must be a scalar for the workflow to interpolate it.
 //
-// Credentials and SecretPrefix are both carried on purpose. SecretPrefix is
-// what the workflow indexes secrets with —
-// `${{ secrets[format('{0}_BASE_URL', matrix.secret_prefix)] }}` — so it has to
-// arrive as its own scalar field; Credentials is the set's human-readable name
-// and is what the job name and the run summary read.
+// Credentials is the credential set's name, which the workflow compares against to
+// pick the lane's secrets and which the run summary prints.
 type matrixEntry struct {
-	Lane         string `json:"lane"`
-	Require      string `json:"require"`
-	Lock         bool   `json:"lock"`
-	Credentials  string `json:"credentials"`
-	SecretPrefix string `json:"secret_prefix"`
-	Count        int    `json:"count"`
-	Packages     string `json:"packages"`
-	Declares     string `json:"declares"`
+	Lane        string `json:"lane"`
+	Require     string `json:"require"`
+	Lock        bool   `json:"lock"`
+	Credentials string `json:"credentials"`
+	Count       int    `json:"count"`
+	Packages    string `json:"packages"`
+	Declares    string `json:"declares"`
 	// TimeoutMinutes reaches the workflow as `timeout-minutes: ${{
 	// matrix.timeout_minutes }}`, so a lane that plans 110 packages and one
 	// that plans two do not share a ceiling.
@@ -242,12 +238,11 @@ func partition(table laneTable, module string, imports []string) ([]matrixEntry,
 		if len(claimed) == 0 {
 			continue
 		}
-		prefix, err := secretPrefix(table, lane)
-		if err != nil {
+		if err := checkCredentialSet(table, lane); err != nil {
 			return nil, err
 		}
-		// A hard error rather than a default, for the same reason secretPrefix
-		// is: the workflow interpolates this into `timeout-minutes:`, where an
+		// A hard error rather than a default, for the same reason checkCredentialSet
+		// fails: the workflow interpolates this into `timeout-minutes:`, where an
 		// empty value is a workflow syntax error naming the expression rather
 		// than the lane, and a silent 0 would be read by GitHub as "no limit"
 		// — restoring exactly the 6h exposure the field exists to close.
@@ -263,7 +258,6 @@ func partition(table laneTable, module string, imports []string) ([]matrixEntry,
 			Require:        lane.Require,
 			Lock:           lane.Lock,
 			Credentials:    lane.Credentials,
-			SecretPrefix:   prefix,
 			Count:          len(claimed),
 			Packages:       strings.Join(args, " "),
 			Declares:       strings.Join(lane.Declares, " "),
@@ -273,27 +267,27 @@ func partition(table laneTable, module string, imports []string) ([]matrixEntry,
 	return out, nil
 }
 
-// secretPrefix resolves an emitted lane's credential set to the secret-name
-// prefix the workflow indexes with.
+// checkCredentialSet rejects an emitted lane whose credential set cannot be
+// resolved.
 //
-// Both failure modes are hard errors rather than an empty string, because an
-// empty prefix would have the workflow evaluate `secrets['_BASE_URL']`, get
-// nothing, and fail every test in the lane with "credentials not configured" —
-// which reads as a missing secret rather than as a broken lane table. A planned
-// lane legitimately has no credential set, but a planned lane never reaches
-// here: partition rejects one that claimed a package before it emits anything.
-func secretPrefix(table laneTable, lane laneDef) (string, error) {
+// Every failure is a hard error, because the workflow would match no
+// matrix.credentials condition, resolve every credential to the empty string and
+// fail each test in the lane with "credentials not configured", which reads as a
+// missing secret rather than as a broken lane table. A planned lane legitimately
+// has no credential set, but never reaches here: partition rejects one that
+// claimed a package before it emits anything.
+func checkCredentialSet(table laneTable, lane laneDef) error {
 	if lane.Credentials == "" {
-		return "", fmt.Errorf("lane %q claims packages but names no credential set: give it a credentials key from credential_sets (or mark it planned if its product has not landed)", lane.Lane)
+		return fmt.Errorf("lane %q claims packages but names no credential set: give it a credentials key from credential_sets (or mark it planned if its product has not landed)", lane.Lane)
 	}
 	set, known := table.CredentialSets[lane.Credentials]
 	if !known {
-		return "", fmt.Errorf("lane %q names credential set %q, which credential_sets does not declare", lane.Lane, lane.Credentials)
+		return fmt.Errorf("lane %q names credential set %q, which credential_sets does not declare", lane.Lane, lane.Credentials)
 	}
 	if set.SecretPrefix == "" {
-		return "", fmt.Errorf("credential set %q (used by lane %q) declares no secret_prefix", lane.Credentials, lane.Lane)
+		return fmt.Errorf("credential set %q (used by lane %q) declares no secret_prefix", lane.Credentials, lane.Lane)
 	}
-	return set.SecretPrefix, nil
+	return nil
 }
 
 // relative strips the module path from an import path. Both forms are accepted

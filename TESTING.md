@@ -564,9 +564,12 @@ Note what that does **not** cover. `JAMFPLATFORM_BASE_URL`, `_CLIENT_ID`,
 configuration — read by the provider schema at Configure and documented for users,
 so they are public API and cannot be renamed. The alignment therefore happens at
 the **secret** layer: the secret carries the aligned name, and `acceptance.yml`
-maps it onto the provider's variable, per lane, by dynamic indexing on
-`matrix.secret_prefix`. That mapping is the one deliberate divergence from the SDK
-and is commented where it happens.
+maps it onto the provider's variable, per lane, by naming each secret statically
+behind a `matrix.credentials` condition. That mapping is the one deliberate divergence
+from the SDK and is commented where it happens. Never index secrets by a computed name
+(`secrets[format(...)]`): GitHub then hands the runner every secret.
+`integration-tests.yml` fails the build if the expressions disagree with
+`credential_sets`.
 
 **Credential sets** — three, one per scope. `acceptance.yml` selects one per lane.
 
